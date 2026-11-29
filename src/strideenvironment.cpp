@@ -424,12 +424,15 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
                         featResolver.resolvedConfig());
   resolver.process();
   // Errors the resolver can't compile past, such as a gpioPin the board
-  // can't support
+  // can't support. Its warnings, such as a framework's support level, don't
+  // stop the build.
   bool resolved = true;
   for (const auto &error : resolver.getErrors()) {
-    LOG_ERROR() << error.getErrorText() << std::endl;
     if (error.severity == LangError::Error) {
+      LOG_ERROR() << error.getErrorText() << std::endl;
       resolved = false;
+    } else {
+      LOG_WARNING() << error.getErrorText() << std::endl;
     }
   }
   return resolved;
