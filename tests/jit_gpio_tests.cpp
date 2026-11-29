@@ -42,7 +42,7 @@ device SimMcu {
         gpioPort PortB {
             width: 32 output: 8192 input: 8196
             outputSet: 8200 outputClear: 8200 setShift: 0 clearShift: 16
-            enable: { register: 12288 bit: 1 }
+            clockGate: { register: 12288 bit: 1 }
             fields: [
                 gpioField Mode { option: Gpio::_PinModes register: 8204 bitsPerPin: 2
                                  options: [Gpio::PinInput, Gpio::PinOutput] codes: [0, 1] }

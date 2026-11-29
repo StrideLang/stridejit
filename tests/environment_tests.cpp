@@ -735,6 +735,36 @@ TEST(MultiDomainTest, DisjointDomainsCrossAccessRejected) {
   EXPECT_TRUE(foundInvalidAccess);
 }
 
+// With validation on (as stride compile runs), valid programs the validator
+// used to reject compile: reads in a module or reaction of signals whose
+// domain comes from a port, buffer capacities and Buffer:: constants, a
+// list allowed as _Any, format: on a platform module, terminateWhen on a
+// reaction, and a signal written only by a state.
+TEST(MultiDomainTest, ValidatedValidProgramsCompile) {
+  for (const char *file :
+       {"buffer_trigger.stride", "buffer_sliding_window_hop.stride",
+        "buffer_dma_pingpong.stride", "buffer_frame_copy.stride",
+        "loop_simple.stride", "reaction_in_reaction.stride",
+        "compile_check.stride", "StringsTest.stride",
+        "reaction_terminate_when.stride",
+        "domain_pre_post_subdomains.stride", "sensor_dsp.stride"}) {
+    strd::StrideEnvironment env;
+    env.setValidate(true);
+    EXPECT_TRUE(env.generateIr(std::string(STRIDEJIT_TESTS_SOURCE_DIR) + file))
+        << file;
+  }
+}
+
+// And a program with a mistake the code generator would compile past (a
+// reset trigger that doesn't exist) fails.
+TEST(MultiDomainTest, ValidationRejectsUndeclaredReset) {
+  strd::StrideEnvironment env;
+  env.setValidate(true);
+  EXPECT_FALSE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop.stride"));
+  strd::StrideEnvironment unvalidated;
+  EXPECT_TRUE(unvalidated.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop.stride"));
+}
+
 TEST(MultiDomainTest, CrossDomainSignalReadSharedMemory) {
   strd::StrideEnvironment env;
   auto tree = AST::parseFile(STRIDEJIT_TESTS_SOURCE_DIR "domain_cross_read.stride");

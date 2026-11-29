@@ -12,14 +12,26 @@ namespace {
 // Resolves `Buffer::<Name>` (or a bare `<Name>`) to an index into `names`.
 // Returns -1 for anything else.
 int resolveBufferConstant(ASTNode node, const std::vector<std::string> &names) {
-  if (!node || node->getNodeType() != AST::Entity) {
+  if (!node) {
     return -1;
   }
-  auto ns = node->getNamespaceList();
-  if (!ns.empty() && !(ns.size() == 1 && ns[0] == "Buffer")) {
+  std::string name;
+  // The resolver folds the constants of the Buffer package (Buffer.stride)
+  // into their values, which keep the constant they came from
+  auto origin = node->getCompilerProperty("resolvedFrom");
+  if (origin && origin->getNodeType() == AST::Declaration &&
+      std::static_pointer_cast<DeclarationNode>(origin)->getEntityType() ==
+          "constant") {
+    name = std::static_pointer_cast<DeclarationNode>(origin)->getName();
+  } else if (node->getNodeType() == AST::Entity) {
+    auto ns = node->getNamespaceList();
+    if (!ns.empty() && !(ns.size() == 1 && ns[0] == "Buffer")) {
+      return -1;
+    }
+    name = ASTQuery::getNodeName(node);
+  } else {
     return -1;
   }
-  auto name = ASTQuery::getNodeName(node);
   for (size_t i = 0; i < names.size(); i++) {
     if (names[i] == name) {
       return static_cast<int>(i);

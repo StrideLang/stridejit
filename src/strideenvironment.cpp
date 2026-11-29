@@ -7,6 +7,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <map>
 #include <mutex>
 #include <set>
 #include <sstream>
@@ -377,7 +378,53 @@ static bool validateDataTypes(ASTNode tree) {
 
 namespace {
 void lowerCompileChecks(ASTNode root);
+
+// Absolute and lexically normal, lowercased on Windows
+std::string normalizedPath(const std::string &path) {
+  std::error_code ec;
+  std::string text =
+      std::filesystem::absolute(path, ec).lexically_normal().generic_string();
+#ifdef _WIN32
+  std::transform(text.begin(), text.end(), text.begin(), [](char c) {
+    return static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+  });
+#endif
+  return text;
 }
+
+// Whether file is inside dir, compared as normalizedPath()s
+bool isInsideDirectory(const std::string &file, const std::string &dir) {
+  if (file.empty() || dir.empty()) {
+    return false;
+  }
+  std::string root = normalizedPath(dir);
+  if (!root.empty() && root.back() != '/') {
+    root += '/';
+  }
+  return normalizedPath(file).rfind(root, 0) == 0;
+}
+
+// Whether the file declares a hardware layer (core, device or hardwareBoard).
+// HardwareResolver::checkHardware checks those files against the hardware
+// schema, with their own imports, which the validator doesn't see. Imports
+// copy only the declarations the program uses, so the file is read again.
+bool isHardwareLayerFile(const std::string &file) {
+  auto tree = AST::parseFile(file.c_str(), nullptr);
+  if (!tree) {
+    return false;
+  }
+  for (const auto &node : tree->getChildren()) {
+    if (node && node->getNodeType() == AST::Declaration) {
+      const auto &type =
+          std::static_pointer_cast<DeclarationNode>(node)->getEntityType();
+      if (type == "core" || type == "device" || type == "hardwareBoard") {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+} // namespace
 
 bool StrideEnvironment::prepareTree(ASTNode tree) {
   if (!tree) {
@@ -416,11 +463,10 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
   // Before resolving, so the streams it adds are resolved like any other
   lowerCompileChecks(tree);
 
-  CodeResolver resolver(tree,
-                        !m_strideRoot.empty()
-                            ? m_strideRoot
-                            : ASTFunctions::getDefaultStrideRoot(),
-                        SystemConfiguration(),
+  const std::string strideRoot = !m_strideRoot.empty()
+                                     ? m_strideRoot
+                                     : ASTFunctions::getDefaultStrideRoot();
+  CodeResolver resolver(tree, strideRoot, SystemConfiguration(),
                         featResolver.resolvedConfig());
   resolver.process();
   // Errors the resolver can't compile past, such as a gpioPin the board
@@ -433,6 +479,38 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
       resolved = false;
     } else {
       LOG_WARNING() << error.getErrorText() << std::endl;
+    }
+  }
+  if (resolved && m_validate) {
+    // The tree holds the library and framework declarations the program
+    // uses, which the validator walks too: only what is wrong in the
+    // program's own files is reported. strideroot has its own tests.
+    // Hardware layer files are checked against their schema instead.
+    CodeValidator validator(tree);
+    std::map<std::string, bool> skippedFiles;
+    auto skip = [&](const LangError &diagnostic) {
+      auto skipped = skippedFiles.find(diagnostic.filename);
+      if (skipped == skippedFiles.end()) {
+        skipped =
+            skippedFiles
+                .emplace(diagnostic.filename,
+                         isInsideDirectory(diagnostic.filename, strideRoot) ||
+                             isHardwareLayerFile(diagnostic.filename))
+                .first;
+      }
+      return skipped->second;
+    };
+    for (const auto &error : validator.getErrors()) {
+      if (!skip(error)) {
+        LOG_ERROR() << error.getErrorText() << std::endl;
+        resolved = false;
+      }
+    }
+    // Lossy conversions are shown by --report-conversions
+    for (const auto &warning : validator.getWarnings()) {
+      if (warning.type != LangError::LossyConversion && !skip(warning)) {
+        LOG_WARNING() << warning.getErrorText() << std::endl;
+      }
     }
   }
   return resolved;
@@ -3165,6 +3243,11 @@ int32_t StrideEnvironment::stepTick(const std::string &domainOrFuncName,
 
 std::string StrideEnvironment::getPreparedAstCacheTag() const {
   std::string tag = "prepared_JIT";
+  // A tree prepared without validation must not let a validating build
+  // skip it
+  if (m_validate) {
+    tag += "_validated";
+  }
   if (!m_systemOverride.empty()) {
     tag += "_sys_" + m_systemOverride;
   }

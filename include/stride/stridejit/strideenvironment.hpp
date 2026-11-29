@@ -250,6 +250,12 @@ public:
   // write reports status Truncated at run time).
   void setStrict(bool strict) { mStrideEnv.strict = strict; }
   bool isStrict() const { return mStrideEnv.strict; }
+  // Validate: after resolving, run CodeValidator over the program and fail
+  // on its errors (domain resources, rates, sizes, unknown properties...).
+  // Off by default; stride compile/build turn it
+  // on.
+  void setValidate(bool validate) { m_validate = validate; }
+  bool isValidating() const { return m_validate; }
   unsigned getCacheLine() const {
     if (m_cacheLine) {
       return *m_cacheLine;
@@ -510,6 +516,7 @@ private:
   std::vector<std::string> m_includePaths;
   std::vector<ASTNode> m_trees;
   bool m_optimizeCode{true};
+  bool m_validate{false};
   bool m_moduleOptimized{false};
   bool m_cacheObjectCode{true};
   bool m_cacheBitcode{true};
