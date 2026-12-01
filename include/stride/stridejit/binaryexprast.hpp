@@ -46,6 +46,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 
 /// BufferViewExprAST - Pointer to the oldest sample of the current frame.
@@ -74,6 +77,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 
 /// BinaryExprAST - Expression class for a binary operator.
@@ -90,6 +96,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 } // namespace strd
 

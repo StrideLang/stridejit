@@ -392,6 +392,23 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
     state.isCurrentDomainInterrupt =
         (P.getName().find("_process") != std::string::npos) &&
         (state.interruptDomains.count(domName) > 0);
+    if (P.getName() == domName + "_reset") {
+      auto ownersIt = state.sharedModuleStateOwners.find(domName);
+      if (ownersIt != state.sharedModuleStateOwners.end()) {
+        for (const auto &inst : ownersIt->second) {
+          auto gvIt = state.sharedModuleStateGlobals.find(inst);
+          const auto *info = state.getStateStructInfo(inst);
+          if (gvIt != state.sharedModuleStateGlobals.end() && gvIt->second &&
+              info && info->structType) {
+            llvm::Constant *initConst =
+                info->defaultConstant
+                    ? info->defaultConstant
+                    : llvm::Constant::getNullValue(info->structType);
+            state.Builder->CreateStore(initConst, gvIt->second);
+          }
+        }
+      }
+    }
   } else {
     calleeStatus = state.CreateEntryBlockAlloca(
         TheFunction, "callable_status", state.Builder->getInt8Ty());
@@ -2688,7 +2705,16 @@ CallExprAST::codegen(StrideCompiler &state) {
     llvm::Value *statePtrVal = nullptr;
     llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
 
-    if (state.currentFunctionStatePtr && state.currentFunctionStateInfo) {
+    if (funcInstance) {
+      auto sharedIt = state.sharedModuleStateGlobals.find(funcInstance);
+      if (sharedIt != state.sharedModuleStateGlobals.end() &&
+          sharedIt->second) {
+        statePtrVal = sharedIt->second;
+      }
+    }
+
+    if (!statePtrVal && state.currentFunctionStatePtr &&
+        state.currentFunctionStateInfo) {
       auto childIt =
           state.currentFunctionStateInfo->childIndices.find(funcInstance);
       if (childIt == state.currentFunctionStateInfo->childIndices.end()) {
@@ -3939,4 +3965,53 @@ bool LLVMCommandAST::writesTo(const std::string &varName) const {
     }
   }
   return false;
+}
+
+void CallExprAST::collectReferencedVars(std::set<std::string> &readVars,
+                                        std::set<std::string> &writeVars,
+                                        std::set<std::string> &portProps) const {
+  for (const auto &out : OutArgs) {
+    if (auto *varOut = dynamic_cast<VariableExprAST *>(out.get())) {
+      writeVars.insert(varOut->getName());
+      for (const auto &idx : varOut->getIndices()) {
+        if (std::holds_alternative<std::string>(idx)) {
+          readVars.insert(std::get<std::string>(idx));
+        }
+      }
+    } else if (out) {
+      out->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  }
+  for (const auto &group :
+       {&InArgs, &PropertyArgs, &InternalArgs, &ExternalArgs, &PortPropArgs}) {
+    for (const auto &arg : *group) {
+      if (arg) {
+        arg->collectReferencedVars(readVars, writeVars, portProps);
+      }
+    }
+  }
+}
+
+void LLVMCommandAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  for (const auto &out : OutArgs) {
+    if (auto *varOut = dynamic_cast<VariableExprAST *>(out.get())) {
+      writeVars.insert(varOut->getName());
+      for (const auto &idx : varOut->getIndices()) {
+        if (std::holds_alternative<std::string>(idx)) {
+          readVars.insert(std::get<std::string>(idx));
+        }
+      }
+    } else if (out) {
+      out->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  }
+  for (const auto &group : {&InArgs, &ExternalArgs, &PortPropArgs}) {
+    for (const auto &arg : *group) {
+      if (arg) {
+        arg->collectReferencedVars(readVars, writeVars, portProps);
+      }
+    }
+  }
 }

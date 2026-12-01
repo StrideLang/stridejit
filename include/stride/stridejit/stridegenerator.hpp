@@ -56,6 +56,7 @@ class StrideGenerator {
 public:
   struct DomainCode {
     std::vector<std::unique_ptr<ExprAST>> expr;
+    std::vector<std::unique_ptr<ExprAST>> resetExpr;
     std::vector<std::unique_ptr<FunctionAST>> functions;
     std::vector<llvm::Function *> externalFunctions;
     std::vector<ASTNode> readVariables;
@@ -74,6 +75,8 @@ public:
     };
     std::map<std::string, std::vector<StateMachineInitInfo>>
         stateMachinesByDomain;
+    std::map<std::string, std::vector<std::unique_ptr<ExprAST>>>
+        literalModuleResetCalls;
   };
 
   struct ArgGroup {

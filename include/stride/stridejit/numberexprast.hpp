@@ -43,6 +43,7 @@ class RealExprAST : public ExprAST {
 
 public:
   RealExprAST(double Val) : Val(Val) {}
+  double getValue() const { return Val; }
   std::pair<llvm::Value *, std::optional<llvm::Type *>>
   codegen(StrideCompiler &state) override;
 };
@@ -65,6 +66,7 @@ class BoolExprAST : public ExprAST {
 
 public:
   BoolExprAST(int64_t Val) : Val(Val) {}
+  bool getValue() const { return Val; }
   std::pair<llvm::Value *, std::optional<llvm::Type *>>
   codegen(StrideCompiler &state) override;
 };
@@ -94,6 +96,16 @@ public:
   codegen(StrideCompiler &state) override;
   const std::string &getName() const { return Name; }
   std::vector<std::variant<size_t, std::string>> getIndices() const;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override {
+    readVars.insert(Name);
+    for (const auto &idx : Indeces) {
+      if (std::holds_alternative<std::string>(idx)) {
+        readVars.insert(std::get<std::string>(idx));
+      }
+    }
+  }
 };
 
 /// The value of `expr` used as a condition (a reaction's trigger, a reset).
@@ -117,6 +129,13 @@ public:
   std::string portToken() const {
     return Name.empty() ? Property : Name + "_" + Property;
   }
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override {
+    if (!Name.empty() && !Property.empty()) {
+      portProps.insert(portToken());
+    }
+  }
 };
 
 class ResetExprAST : public ExprAST {
@@ -132,6 +151,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 
 enum class DownsampleMode {
@@ -209,6 +231,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 
 class UpsampleExprAST : public ExprAST {
@@ -230,6 +255,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 };
 } // namespace strd
 

@@ -124,3 +124,39 @@ llvm::Value *strd::loadConditionValue(ExprAST &expr, StrideCompiler &state) {
   }
   return state.Builder->CreateLoad(elemTy, value, "cond");
 }
+
+void ResetExprAST::collectReferencedVars(std::set<std::string> &readVars,
+                                         std::set<std::string> &writeVars,
+                                         std::set<std::string> &portProps) const {
+  if (!Name.empty()) {
+    writeVars.insert(Name);
+  }
+  if (Condition) {
+    Condition->collectReferencedVars(readVars, writeVars, portProps);
+  }
+  for (const auto &e : Expressions) {
+    if (e) {
+      e->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  }
+}
+
+void DownsampleExprAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  for (const auto &e : Expressions) {
+    if (e) {
+      e->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  }
+}
+
+void UpsampleExprAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  for (const auto &e : Expressions) {
+    if (e) {
+      e->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  }
+}

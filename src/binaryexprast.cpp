@@ -1497,3 +1497,47 @@ BufferFrameCopyExprAST::codegen(StrideCompiler &state) {
                               llvm::ConstantExpr::getSizeOf(destType));
   return {nullptr, std::nullopt};
 }
+
+void BufferPushExprAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  if (!Spec.name.empty()) {
+    writeVars.insert(Spec.name);
+  }
+  if (ValueExpr) {
+    ValueExpr->collectReferencedVars(readVars, writeVars, portProps);
+  }
+}
+
+void BufferFrameCopyExprAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  if (!Destination.empty()) {
+    writeVars.insert(Destination);
+  }
+  if (!Spec.name.empty()) {
+    readVars.insert(Spec.name);
+  }
+}
+
+void BinaryExprAST::collectReferencedVars(
+    std::set<std::string> &readVars, std::set<std::string> &writeVars,
+    std::set<std::string> &portProps) const {
+  if (Op == '=') {
+    if (auto *varLHS = dynamic_cast<VariableExprAST *>(LHS.get())) {
+      writeVars.insert(varLHS->getName());
+      for (const auto &idx : varLHS->getIndices()) {
+        if (std::holds_alternative<std::string>(idx)) {
+          readVars.insert(std::get<std::string>(idx));
+        }
+      }
+    } else if (LHS) {
+      LHS->collectReferencedVars(readVars, writeVars, portProps);
+    }
+  } else if (LHS) {
+    LHS->collectReferencedVars(readVars, writeVars, portProps);
+  }
+  if (RHS) {
+    RHS->collectReferencedVars(readVars, writeVars, portProps);
+  }
+}

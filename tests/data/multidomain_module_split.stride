@@ -1,0 +1,9 @@
+import Dsp::Generators as Generators
+_domainDefinition RootDomain { framework: _JitFramework rate: none }
+_domainDefinition ControlDomain { framework: _JitFramework rate: 100 parentDomain: RootDomain }
+_domainDefinition AudioDomain { framework: _JitFramework rate: 48000 parentDomain: RootDomain }
+
+signal Freq { domain: ControlDomain default: 480.0 type: Real }
+signal Out { domain: AudioDomain default: 0.0 type: Real }
+
+Generators::Oscillator(frequency: Freq) >> Out;

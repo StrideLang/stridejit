@@ -3703,6 +3703,63 @@ bool StrideEnvironment::generateCompiledObject(std::string path,
   return true;
 }
 
+bool StrideEnvironment::loadComponentLibrary(
+    const std::string &componentName, const std::string &libPath,
+    const std::vector<std::string> &allowedSymbols, std::string &err) {
+  if (!m_allowNative) {
+    err = "Loading native binary for component '" + componentName +
+          "' is disabled; pass --allow-native";
+    return false;
+  }
+  if (!JIT) {
+    err = "JIT not initialized";
+    return false;
+  }
+  if (!std::filesystem::exists(libPath)) {
+    err = "Native library not found: " + libPath;
+    return false;
+  }
+
+  std::set<std::string> allowSet;
+  for (const auto &sym : allowedSymbols) {
+    if (!sym.empty() && sym[0] == '@') {
+      allowSet.insert(sym.substr(1));
+    } else if (!sym.empty()) {
+      allowSet.insert(sym);
+    }
+  }
+
+  const char globalPrefix = JIT->getDataLayout().getGlobalPrefix();
+  auto genOrErr = llvm::orc::DynamicLibrarySearchGenerator::Load(
+      libPath.c_str(), globalPrefix,
+      [allowSet, globalPrefix](const llvm::orc::SymbolStringPtr &symPtr) {
+        std::string name((*symPtr).begin(), (*symPtr).end());
+        if (globalPrefix != '\0' && !name.empty() &&
+            name[0] == globalPrefix) {
+          name = name.substr(1);
+        }
+        return allowSet.find(name) != allowSet.end();
+      });
+  if (!genOrErr) {
+    err = llvm::toString(genOrErr.takeError());
+    return false;
+  }
+
+  std::string jdName = "pkg:" + componentName;
+  llvm::orc::JITDylib *pkgJD = JIT->getJITDylibByName(jdName);
+  if (!pkgJD) {
+    auto created = JIT->createJITDylib(jdName);
+    if (!created) {
+      err = llvm::toString(created.takeError());
+      return false;
+    }
+    pkgJD = &*created;
+    JIT->getMainJITDylib().addToLinkOrder(*pkgJD);
+  }
+  pkgJD->addGenerator(std::move(*genOrErr));
+  return true;
+}
+
 bool StrideEnvironment::loadLibrary(const char *libName, std::string &err) {
   // TODO Do a proper comprehensive search for libs and fix for other systems
   // On windows, just using the librery name seems to work, no need to add

@@ -465,6 +465,18 @@ public:
   llvm::Expected<llvm::orc::ExecutorAddr> getFunction(std::string);
   template <typename T> T *getGlobal(std::string varName);
 
+  /// Load a component's native shared library into an isolated per-component
+  /// JITDylib, exposing only `allowedSymbols` (from its platformModules).
+  bool loadComponentLibrary(const std::string &componentName,
+                            const std::string &libPath,
+                            const std::vector<std::string> &allowedSymbols,
+                            std::string &err);
+
+  void setAllowNative(bool allow) { m_allowNative = allow; }
+  bool allowNative() const { return m_allowNative; }
+  void setAllowSystemLibs(bool allow) { m_allowSystemLibs = allow; }
+  bool allowSystemLibs() const { return m_allowSystemLibs; }
+
 private:
   mutable std::optional<llvm::DataLayout> m_dataLayout;
   const llvm::DataLayout *getDataLayout() const;
@@ -531,6 +543,8 @@ private:
   std::set<std::string> m_disabledFeatures;
   std::map<std::string, std::string> m_exclusiveChoices;
   bool m_useDefaultFeatures{true};
+  bool m_allowNative{false};
+  bool m_allowSystemLibs{false};
 };
 
 template <typename T> T *StrideEnvironment::getGlobal(std::string varName) {

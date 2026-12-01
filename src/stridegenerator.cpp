@@ -1531,6 +1531,13 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
       }
     }
 
+    auto resetIt = generatedIRCode.literalModuleResetCalls.find(domainName);
+    if (resetIt != generatedIRCode.literalModuleResetCalls.end()) {
+      for (auto &expr : resetIt->second) {
+        resetBody.push_back(std::move(expr));
+      }
+    }
+
     auto resetFunc = std::make_unique<FunctionAST>(std::move(resetProto),
                                                    std::move(resetBody));
     resetFunc->callType = CallableType::DomainFunction;
@@ -2565,6 +2572,11 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
                   for (const auto &f : domainCode.second.functions) {
                     f->codegen(state);
                   }
+                  for (auto &re : domainCode.second.resetExpr) {
+                    generatedIRCode.literalModuleResetCalls[domainCode.first]
+                        .push_back(std::move(re));
+                  }
+                  domainCode.second.resetExpr.clear();
                   while (!domainCode.second.expr.empty()) {
                     generatedIRCode.domainGeneratedCode[domainCode.first].push_back(
                         std::move(domainCode.second.expr.front()));
@@ -2577,9 +2589,19 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
                   for (const auto &f : domainCode.second.functions) {
                     f->codegen(state);
                   }
+                  for (auto &re : domainCode.second.resetExpr) {
+                    generatedIRCode.literalModuleResetCalls[domainCode.first]
+                        .push_back(std::move(re));
+                  }
+                  domainCode.second.resetExpr.clear();
                   while (!domainCode.second.expr.empty()) {
-                    stageExprs.push_back(
-                        std::move(domainCode.second.expr.front()));
+                    if (!domName.empty() && domainCode.first != domName) {
+                      generatedIRCode.domainGeneratedCode[domainCode.first]
+                          .push_back(std::move(domainCode.second.expr.front()));
+                    } else {
+                      stageExprs.push_back(
+                          std::move(domainCode.second.expr.front()));
+                    }
                     domainCode.second.expr.erase(
                         domainCode.second.expr.begin());
                   }
@@ -2630,6 +2652,13 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
       auto stream = std::static_pointer_cast<StreamNode>(node);
 
       auto code = createStreamCode(stream, tree, scope, state);
+      for (auto &domainCode : code) {
+        for (auto &re : domainCode.second.resetExpr) {
+          generatedIRCode.literalModuleResetCalls[domainCode.first].push_back(
+              std::move(re));
+        }
+        domainCode.second.resetExpr.clear();
+      }
       for (auto &domainCode : code) {
         for (const auto &f : domainCode.second.functions) {
           f->codegen(state);
@@ -3550,7 +3579,23 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
       if (streamDomain.empty()) {
         streamDomain = domainName;
       }
-      domainName = streamDomain;
+      bool isModuleScope = false;
+      if (!scope.empty() && scope.back().first) {
+        if (scope.back().first->getNodeType() == AST::Declaration) {
+          isModuleScope =
+              std::static_pointer_cast<DeclarationNode>(scope.back().first)
+                  ->getEntityType() == "module";
+        } else if (scope.back().first->getNodeType() == AST::Function) {
+          auto decl =
+              ASTQuery::findDeclarationForNode(scope.back().first, scope, tree);
+          isModuleScope = decl && decl->getEntityType() == "module";
+        }
+      }
+      if (!isModuleScope) {
+        domainName = streamDomain;
+      } else if (domainName.empty()) {
+        domainName = !prevDomainName.empty() ? prevDomainName : streamDomain;
+      }
     }
     prevDomainName = domainName;
     auto &segState = resolveDomainRateInfo(domainName);
@@ -4516,6 +4561,49 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
               }
             }
           } else {
+            auto planIt = state.moduleSlicePlans.find(calleeName);
+            if (planIt != state.moduleSlicePlans.end() &&
+                planIt->second.isMultidomain) {
+              std::vector<PrototypeArg> mergedOuts;
+              std::set<std::string> seenExt;
+              for (const auto &slice : planIt->second.slices) {
+                auto spIt = state.FunctionProtos.find(slice.llvmFuncName);
+                if (spIt == state.FunctionProtos.end()) {
+                  continue;
+                }
+                const auto &sOuts = spIt->second->getOutArgs();
+                for (size_t k = 0;
+                     k < slice.outArgIndices.size() && k < sOuts.size(); ++k) {
+                  size_t idx = slice.outArgIndices[k];
+                  if (mergedOuts.size() <= idx) {
+                    mergedOuts.resize(idx + 1, PrototypeArg{"", nullptr});
+                  }
+                  mergedOuts[idx] = sOuts[k];
+                }
+                for (const auto &ext : spIt->second->getExternalArgs()) {
+                  if (seenExt.insert(ext.name).second) {
+                    args.External.args.push_back(
+                        std::make_unique<VariableExprAST>(ext.name));
+                  }
+                }
+              }
+              while (args.MainOut.args.size() < mergedOuts.size()) {
+                const auto &arg = mergedOuts[args.MainOut.args.size()];
+                std::string intermediateName =
+                    "__intermediate_" + state.getName() + "_" + arg.name + "_" +
+                    std::to_string(state.m_idCounter++);
+                if (func) {
+                  func->setCompilerProperty(
+                      "intermediateOutput",
+                      std::make_shared<EntityNode>(intermediateName,
+                                                   func->getFilename().c_str(),
+                                                   func->getLine()));
+                }
+                args.MainOut.args.push_back(
+                    std::make_unique<VariableExprAST>(intermediateName));
+                args.MainOut.argTypes.push_back(arg.llvmType);
+              }
+            }
             auto protoIt = state.FunctionProtos.find(calleeName);
             if (protoIt != state.FunctionProtos.end()) {
               const auto &protoOuts = protoIt->second->getOutArgs();
@@ -4707,6 +4795,323 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
           }
           // -----------------------------------------------------------
           // Function call expr
+          auto mdPlanIt = state.moduleSlicePlans.find(calleeName);
+          if (mdPlanIt != state.moduleSlicePlans.end() &&
+              mdPlanIt->second.isMultidomain) {
+            auto cloneSimpleExpr =
+                [](const ExprAST *e) -> std::unique_ptr<ExprAST> {
+              if (!e) {
+                return nullptr;
+              }
+              if (auto *r = dynamic_cast<const RealExprAST *>(e)) {
+                return std::make_unique<RealExprAST>(r->getValue());
+              }
+              if (auto *i = dynamic_cast<const IntExprAST *>(e)) {
+                return std::make_unique<IntExprAST>(i->getValue());
+              }
+              if (auto *b = dynamic_cast<const BoolExprAST *>(e)) {
+                return std::make_unique<BoolExprAST>(b->getValue() ? 1 : 0);
+              }
+              if (auto *s = dynamic_cast<const StringExprAST *>(e)) {
+                return std::make_unique<StringExprAST>(s->getValue());
+              }
+              if (auto *v = dynamic_cast<const VariableExprAST *>(e)) {
+                return std::make_unique<VariableExprAST>(v->getName(),
+                                                         v->getIndices());
+              }
+              if (auto *m = dynamic_cast<const MemberAccessAST *>(e)) {
+                return std::make_unique<MemberAccessAST>(m->getName(),
+                                                         m->getProperty());
+              }
+              return nullptr;
+            };
+            auto isLiteralExpr = [](const ExprAST *e) -> bool {
+              return dynamic_cast<const RealExprAST *>(e) ||
+                     dynamic_cast<const IntExprAST *>(e) ||
+                     dynamic_cast<const BoolExprAST *>(e) ||
+                     dynamic_cast<const StringExprAST *>(e);
+            };
+
+            // Build port-domain -> external-domain (or "__LITERAL__") map.
+            std::map<std::string, std::string> portDomainMap;
+            std::string owningDomain = domainName;
+            if (auto portsList = funcDecl->getPropertyValue("ports")) {
+              std::map<std::string, ASTNode> providedProps;
+              if (func) {
+                for (const auto &p : func->getProperties()) {
+                  providedProps[p->getName()] = p->getValue();
+                }
+              }
+              for (const auto &portNode : portsList->getChildren()) {
+                auto portDecl =
+                    std::static_pointer_cast<DeclarationNode>(portNode);
+                std::string pType = portDecl->getEntityType();
+                std::string domKey = portDecl->getName() + "_domain";
+                std::string domKeyDot = portDecl->getName() + ".domain";
+                if (pType == "mainOutputPort") {
+                  portDomainMap[domKey] = domainName;
+                  owningDomain = domainName;
+                } else if (pType == "mainInputPort") {
+                  if (prev) {
+                    std::string inDom =
+                        CodeAnalysis::getNodeDomainName(prev, scope, tree);
+                    portDomainMap[domKey] =
+                        inDom.empty() ? domainName : inDom;
+                  } else {
+                    portDomainMap[domKey] = "__LITERAL__";
+                  }
+                } else if (pType == "propertyInputPort" ||
+                           pType == "propertyOutputPort") {
+                  std::string propName;
+                  if (auto n = portDecl->getPropertyValue("name")) {
+                    if (n->getNodeType() == AST::String) {
+                      propName =
+                          std::static_pointer_cast<ValueNode>(n)
+                              ->getStringValue();
+                    }
+                  }
+                  ASTNode argNode;
+                  if (!propName.empty() && providedProps.count(propName)) {
+                    argNode = providedProps[propName];
+                  }
+                  if (!argNode || argNode->getNodeType() == AST::Int ||
+                      argNode->getNodeType() == AST::Real ||
+                      argNode->getNodeType() == AST::Switch ||
+                      argNode->getNodeType() == AST::String) {
+                    portDomainMap[domKey] = "__LITERAL__";
+                  } else {
+                    std::string argDom =
+                        CodeAnalysis::getNodeDomainName(argNode, scope, tree);
+                    portDomainMap[domKey] =
+                        argDom.empty() ? domainName : argDom;
+                  }
+                }
+              }
+            }
+
+            {
+              auto copyMap = portDomainMap;
+              for (const auto &[k, v] : copyMap) {
+                auto pos = k.rfind("_domain");
+                if (pos != std::string::npos && pos + 7 == k.size()) {
+                  portDomainMap[k.substr(0, pos) + ".domain"] = v;
+                }
+              }
+            }
+
+            auto *callTypeTree = state.findTypeTreeNode(func);
+            if (!callTypeTree && funcDecl) {
+              callTypeTree = state.findTypeTreeNode(funcDecl);
+            }
+            bool moduleNeedsState = state.doesNodeNeedState(callTypeTree);
+
+            // Check distinct dynamic external domains touching state, and
+            // validate cross-domain access.
+            std::set<std::string> stateExternalDomains;
+            std::vector<std::string> dynamicExternalDomains;
+            for (const auto &slice : mdPlanIt->second.slices) {
+              auto itDom = portDomainMap.find(slice.internalDomain);
+              std::string boundDom = (itDom != portDomainMap.end())
+                                         ? itDom->second
+                                         : slice.internalDomain;
+              bool allPropsLiteral = true;
+              for (size_t idx : slice.propArgIndices) {
+                if (idx < args.Properties.args.size() &&
+                    !isLiteralExpr(args.Properties.args[idx].get())) {
+                  allPropsLiteral = false;
+                  break;
+                }
+              }
+              bool allInsLiteral = true;
+              for (size_t idx : slice.inArgIndices) {
+                if (idx < args.MainIn.args.size() &&
+                    !isLiteralExpr(args.MainIn.args[idx].get())) {
+                  allInsLiteral = false;
+                  break;
+                }
+              }
+              bool isLiteralOnly = !slice.readsPersistentState &&
+                                   slice.outArgIndices.empty() &&
+                                   allInsLiteral && allPropsLiteral &&
+                                   (boundDom == "__LITERAL__" ||
+                                    boundDom.empty());
+              std::string extDom =
+                  isLiteralOnly ? owningDomain
+                                : ((boundDom == "__LITERAL__" ||
+                                    boundDom.empty())
+                                       ? owningDomain
+                                       : boundDom);
+              if (slice.needsState && !extDom.empty()) {
+                stateExternalDomains.insert(extDom);
+              }
+              if (!isLiteralOnly && !extDom.empty()) {
+                dynamicExternalDomains.push_back(extDom);
+              }
+            }
+            bool isTopLevelCaller =
+                ASTQuery::findDomainDeclaration(domainName, tree) != nullptr;
+            // Validate domain crossing between dynamic external domains.
+            if (isTopLevelCaller) {
+            for (size_t i = 0; i < dynamicExternalDomains.size(); ++i) {
+              for (size_t j = i + 1; j < dynamicExternalDomains.size(); ++j) {
+                const auto &d1 = dynamicExternalDomains[i];
+                const auto &d2 = dynamicExternalDomains[j];
+                if (d1 != d2 &&
+                    ASTQuery::getCommonAncestorDomain(d1, d2, tree).empty()) {
+                  LOG_ERROR() << "Cross-domain module call between '" << d1
+                              << "' and '" << d2
+                              << "' without common ancestor domain."
+                              << std::endl;
+                }
+              }
+            }
+            // If >1 external domain accesses __state, place __state in a
+            // shared-memory GlobalVariable owned by owningDomain.
+            }
+            if (isTopLevelCaller && moduleNeedsState &&
+                (stateExternalDomains.size() > 1 ||
+                 !state.doesDomainNeedState(
+                     ASTQuery::findDomainDeclaration(owningDomain, tree))) &&
+                func &&
+                state.sharedModuleStateGlobals.find(func) ==
+                    state.sharedModuleStateGlobals.end()) {
+              const auto *calleeInfo = state.getStateStructInfo(func);
+              if (!calleeInfo) {
+                calleeInfo = state.getStateStructInfo(funcDecl);
+              }
+              if (calleeInfo && calleeInfo->structType) {
+                llvm::Constant *initConst =
+                    calleeInfo->defaultConstant
+                        ? calleeInfo->defaultConstant
+                        : llvm::Constant::getNullValue(calleeInfo->structType);
+                auto *gv = new llvm::GlobalVariable(
+                    *state.TheModule, calleeInfo->structType, false,
+                    llvm::GlobalValue::InternalLinkage, initConst,
+                    "__shared_state_" + funcDecl->getName() + "_" +
+                        std::to_string(state.m_idCounter++));
+                state.sharedModuleStateGlobals[func] = gv;
+                state.sharedModuleStateOwners[owningDomain].push_back(func);
+              }
+            }
+
+            auto callUsedPortProps =
+                collectUsedPortProperties(funcDecl, scope, tree);
+            std::map<std::string, size_t> portPropIndexMap;
+            for (size_t j = 0; j < callUsedPortProps.size(); ++j) {
+              portPropIndexMap[callUsedPortProps[j]->getEntity() + "_" +
+                               callUsedPortProps[j]->getPropertyName()] = j;
+            }
+            std::map<std::string, size_t> extIndexMap;
+            for (size_t j = 0; j < args.External.args.size(); ++j) {
+              if (auto *v = dynamic_cast<VariableExprAST *>(
+                      args.External.args[j].get())) {
+                extIndexMap[v->getName()] = j;
+              }
+            }
+
+            for (const auto &slice : mdPlanIt->second.slices) {
+              std::vector<std::unique_ptr<ExprAST>> sOut, sIn, sProp, sInt, sExt,
+                  sPortProps;
+              std::vector<llvm::Type *> sOutT, sInT, sPropT;
+
+              bool allPropsLiteral = true;
+              for (size_t idx : slice.outArgIndices) {
+                if (idx < args.MainOut.args.size()) {
+                  auto cloned = cloneSimpleExpr(args.MainOut.args[idx].get());
+                  sOut.push_back(cloned ? std::move(cloned)
+                                        : std::move(args.MainOut.args[idx]));
+                  if (idx < args.MainOut.argTypes.size()) {
+                    sOutT.push_back(args.MainOut.argTypes[idx]);
+                  }
+                }
+              }
+              bool allInsLiteral = true;
+              for (size_t idx : slice.inArgIndices) {
+                if (idx < args.MainIn.args.size()) {
+                  if (!isLiteralExpr(args.MainIn.args[idx].get())) {
+                    allInsLiteral = false;
+                  }
+                  auto cloned = cloneSimpleExpr(args.MainIn.args[idx].get());
+                  sIn.push_back(cloned ? std::move(cloned)
+                                       : std::move(args.MainIn.args[idx]));
+                  if (idx < args.MainIn.argTypes.size()) {
+                    sInT.push_back(args.MainIn.argTypes[idx]);
+                  }
+                }
+              }
+              for (size_t idx : slice.propArgIndices) {
+                if (idx < args.Properties.args.size()) {
+                  if (!isLiteralExpr(args.Properties.args[idx].get())) {
+                    allPropsLiteral = false;
+                  }
+                  auto cloned = cloneSimpleExpr(args.Properties.args[idx].get());
+                  sProp.push_back(cloned ? std::move(cloned)
+                                         : std::move(args.Properties.args[idx]));
+                  if (idx < args.Properties.argTypes.size()) {
+                    sPropT.push_back(args.Properties.argTypes[idx]);
+                  }
+                }
+              }
+              for (const auto &extName : slice.externalArgNames) {
+                auto eIt = extIndexMap.find(extName);
+                if (eIt != extIndexMap.end() &&
+                    eIt->second < args.External.args.size()) {
+                  auto cloned =
+                      cloneSimpleExpr(args.External.args[eIt->second].get());
+                  if (cloned) {
+                    sExt.push_back(std::move(cloned));
+                  }
+                }
+              }
+              for (const auto &ppKey : slice.portPropKeys) {
+                auto pIt = portPropIndexMap.find(ppKey);
+                if (pIt != portPropIndexMap.end() &&
+                    pIt->second < PortPropArgs.size()) {
+                  auto cloned =
+                      cloneSimpleExpr(PortPropArgs[pIt->second].get());
+                  sPortProps.push_back(
+                      cloned ? std::move(cloned)
+                             : std::move(PortPropArgs[pIt->second]));
+                }
+              }
+
+              auto sliceCall = std::make_unique<CallExprAST>(
+                  slice.llvmFuncName, std::move(sOut), std::move(sIn),
+                  std::move(sProp), std::move(sInt), std::move(sExt),
+                  std::move(sPortProps), std::move(sOutT), std::move(sInT),
+                  std::move(sPropT), state.getName());
+              if (func) {
+                sliceCall->setLocationFrom(func);
+              }
+              sliceCall->callType = CallableType::Module;
+              if (slice.needsState && moduleNeedsState) {
+                sliceCall->calleeNeedsState = true;
+                sliceCall->funcInstance = func;
+              }
+
+              auto itDom = portDomainMap.find(slice.internalDomain);
+              std::string boundDom = (itDom != portDomainMap.end())
+                                         ? itDom->second
+                                         : slice.internalDomain;
+              bool isLiteralOnly = !slice.readsPersistentState &&
+                                   slice.outArgIndices.empty() &&
+                                   allInsLiteral && allPropsLiteral &&
+                                   (boundDom == "__LITERAL__" ||
+                                    boundDom.empty());
+              if (!isTopLevelCaller) {
+                generated[domainName].expr.push_back(std::move(sliceCall));
+              } else if (isLiteralOnly) {
+                generated[owningDomain].resetExpr.push_back(
+                    std::move(sliceCall));
+              } else {
+                std::string targetDom =
+                    (boundDom == "__LITERAL__" || boundDom.empty())
+                        ? owningDomain
+                        : boundDom;
+                generated[targetDom].expr.push_back(std::move(sliceCall));
+              }
+            }
+          } else {
           auto callexpr = std::make_unique<CallExprAST>(
               calleeName, std::move(args.MainOut.args),
               std::move(args.MainIn.args), std::move(args.Properties.args),
@@ -4771,6 +5176,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
             }
           }
           generated[domainName].expr.push_back(std::move(callexpr));
+          }
         } else {
           LOG_ERROR() << "ERROR: Could not find function declaration: "
                       << func->getName() << std::endl;
@@ -5235,7 +5641,8 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     if (symbolName) {
       *symbolName = funcName;
     }
-    if (state.getFunctionInModule(funcName)) {
+    if (state.getFunctionInModule(funcName) ||
+        state.moduleSlicePlans.count(funcName) > 0) {
       LOG_DEBUG() << " Function already defined: " << funcName << std::endl;
       return nullptr;
     }
@@ -5245,6 +5652,8 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     functionScope.back().first = funcInstance;
   }
   std::vector<std::unique_ptr<ExprAST>> collected;
+  std::map<std::string, std::vector<std::unique_ptr<ExprAST>>> domainExprs;
+  std::vector<std::string> domainOrder;
   // Generate function code by going through stream blocks.
   auto streamBlocks =
       ASTQuery::getContainedStreamEntities(funcDecl, functionScope, tree);
@@ -5256,7 +5665,11 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
       auto code = createStreamCode(stream, tree, functionScope, state);
       for (auto &domainCode : code) {
         while (domainCode.second.expr.size() > 0) {
-          collected.push_back(std::move(domainCode.second.expr.front()));
+          if (domainExprs.find(domainCode.first) == domainExprs.end()) {
+            domainOrder.push_back(domainCode.first);
+          }
+          domainExprs[domainCode.first].push_back(
+              std::move(domainCode.second.expr.front()));
           domainCode.second.expr.erase(domainCode.second.expr.begin());
         }
         // Nested functions move to the global namespace under the symbol
@@ -5265,6 +5678,211 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
           f->codegen(state);
         }
       }
+    }
+  }
+
+  if (funcDecl->getEntityType() == "module" && domainExprs.size() > 1) {
+    StrideCompiler::MultidomainModulePlan plan;
+    plan.isMultidomain = true;
+
+    std::set<std::string> persistentNames;
+    std::map<std::string, std::string> persistentResetSignals;
+    if (nodeTree) {
+      for (const auto &p : nodeTree->persistent) {
+        std::string pName = ASTQuery::getNodeName(p.first);
+        persistentNames.insert(pName);
+        if (p.first && (p.first->getNodeType() == AST::Declaration ||
+                        p.first->getNodeType() == AST::ArrayDeclaration)) {
+          auto pDecl = std::static_pointer_cast<DeclarationNode>(p.first);
+          if (auto resetProp = pDecl->getPropertyValue("reset")) {
+            persistentResetSignals[pName] = ASTQuery::getNodeName(resetProp);
+          }
+        }
+      }
+    }
+
+    auto sanitizeDomain = [](const std::string &dom) {
+      std::string out;
+      for (char c : dom) {
+        out.push_back(std::isalnum(static_cast<unsigned char>(c)) ? c : '_');
+      }
+      return out;
+    };
+
+    struct RawSlice {
+      StrideCompiler::ModuleSliceInfo info;
+      std::set<std::string> readVars;
+      std::set<std::string> writeVars;
+    };
+    std::vector<RawSlice> rawSlices;
+
+    for (const auto &domKey : domainOrder) {
+      auto &exprList = domainExprs[domKey];
+      if (exprList.empty()) {
+        continue;
+      }
+      RawSlice raw;
+      raw.info.internalDomain = domKey;
+      raw.info.llvmFuncName =
+          funcName + "__" + sanitizeDomain(domKey.empty() ? "default" : domKey);
+      std::set<std::string> portProps;
+      for (const auto &e : exprList) {
+        if (e) {
+          e->collectReferencedVars(raw.readVars, raw.writeVars, portProps);
+        }
+      }
+
+      for (const auto &[pName, resetName] : persistentResetSignals) {
+        if (raw.readVars.count(pName) || raw.writeVars.count(pName)) {
+          if (!resetName.empty()) {
+            raw.readVars.insert(resetName);
+          }
+        }
+      }
+
+      for (const auto &pName : persistentNames) {
+        if (raw.readVars.count(pName)) {
+          raw.info.needsState = true;
+          raw.info.readsPersistentState = true;
+        } else if (raw.writeVars.count(pName)) {
+          raw.info.needsState = true;
+        }
+      }
+      if (!raw.info.needsState || !raw.info.readsPersistentState) {
+        for (const auto &e : exprList) {
+          if (auto *call = dynamic_cast<CallExprAST *>(e.get())) {
+            if (call->calleeNeedsState) {
+              raw.info.needsState = true;
+              raw.info.readsPersistentState = true;
+            }
+          }
+        }
+      }
+
+      std::vector<PrototypeArg> sliceOut, sliceIn, sliceProp, sliceExt,
+          slicePortProps, sliceInternalPersistent;
+      for (size_t i = 0; i < OutParams.size(); ++i) {
+        if (raw.writeVars.count(OutParams[i].name) ||
+            raw.readVars.count(OutParams[i].name)) {
+          raw.info.outArgIndices.push_back(i);
+          sliceOut.push_back(OutParams[i]);
+        }
+      }
+      for (size_t i = 0; i < InParams.size(); ++i) {
+        if (raw.readVars.count(InParams[i].name)) {
+          raw.info.inArgIndices.push_back(i);
+          sliceIn.push_back(InParams[i]);
+        }
+      }
+      for (size_t i = 0; i < PropertyParams.size(); ++i) {
+        if (raw.readVars.count(PropertyParams[i].name) ||
+            raw.writeVars.count(PropertyParams[i].name)) {
+          raw.info.propArgIndices.push_back(i);
+          sliceProp.push_back(PropertyParams[i]);
+        }
+      }
+      for (const auto &ext : ExternalParams) {
+        if (raw.readVars.count(ext.name) || raw.writeVars.count(ext.name)) {
+          raw.info.externalArgNames.push_back(ext.name);
+          sliceExt.push_back(ext);
+        }
+      }
+      for (const auto &pp : UsedPortProperties) {
+        if (portProps.count(pp.name)) {
+          raw.info.portPropKeys.push_back(pp.name);
+          slicePortProps.push_back(pp);
+        }
+      }
+      if (raw.info.needsState) {
+        sliceInternalPersistent.push_back(PrototypeArg{
+            "__state", llvm::PointerType::get(*state.TheContext, 0)});
+      }
+
+      std::vector<std::shared_ptr<DeclarationNode>> sliceInternals;
+      for (const auto &decl : usedInternalVariables) {
+        std::string dName = ASTQuery::getNodeName(decl);
+        if (raw.readVars.count(dName) || raw.writeVars.count(dName)) {
+          sliceInternals.push_back(decl);
+        }
+      }
+
+      auto sliceProto = std::make_unique<PrototypeAST>(
+          raw.info.llvmFuncName, sliceOut, sliceIn, sliceInternalPersistent,
+          sliceProp, sliceExt, slicePortProps);
+      auto sliceFunc = std::make_unique<FunctionAST>(std::move(sliceProto),
+                                                     std::move(exprList));
+      sliceFunc->internalVariables = std::move(sliceInternals);
+      sliceFunc->hasState = raw.info.needsState;
+      sliceFunc->funcInstance =
+          funcInstance ? ASTNode(funcInstance) : ASTNode(funcDecl);
+      if (funcDecl) {
+        sliceFunc->line = funcDecl->getLine();
+        sliceFunc->column = funcDecl->getColumn();
+        sliceFunc->relativeFilename = funcDecl->getRelativeFilename();
+        sliceFunc->absoluteFilename = funcDecl->getAbsoluteFilename();
+      }
+      sliceFunc->displayName = raw.info.llvmFuncName;
+      sliceFunc->callType = CallableType::Module;
+      sliceFunc->codegen(state);
+
+      rawSlices.push_back(std::move(raw));
+    }
+
+    const size_t n = rawSlices.size();
+    std::vector<std::vector<size_t>> adj(n);
+    std::vector<size_t> indeg(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+      for (size_t j = 0; j < n; ++j) {
+        if (i == j) {
+          continue;
+        }
+        bool depends = false;
+        for (const auto &pName : persistentNames) {
+          if (rawSlices[i].writeVars.count(pName) &&
+              rawSlices[j].readVars.count(pName)) {
+            depends = true;
+            break;
+          }
+        }
+        if (depends) {
+          adj[i].push_back(j);
+          indeg[j]++;
+        }
+      }
+    }
+    std::vector<bool> emitted(n, false);
+    for (size_t step = 0; step < n; ++step) {
+      size_t pick = n;
+      for (size_t i = 0; i < n; ++i) {
+        if (!emitted[i] && indeg[i] == 0) {
+          pick = i;
+          break;
+        }
+      }
+      if (pick == n) {
+        for (size_t i = 0; i < n; ++i) {
+          if (!emitted[i]) {
+            pick = i;
+            break;
+          }
+        }
+      }
+      emitted[pick] = true;
+      plan.slices.push_back(std::move(rawSlices[pick].info));
+      for (size_t nxt : adj[pick]) {
+        if (indeg[nxt] > 0) {
+          indeg[nxt]--;
+        }
+      }
+    }
+
+    state.moduleSlicePlans[funcName] = std::move(plan);
+    return nullptr;
+  }
+
+  for (const auto &domKey : domainOrder) {
+    for (auto &e : domainExprs[domKey]) {
+      collected.push_back(std::move(e));
     }
   }
 

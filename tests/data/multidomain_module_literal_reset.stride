@@ -1,0 +1,8 @@
+import Dsp::Generators as Generators
+_domainDefinition RootDomain { framework: _JitFramework rate: none }
+_domainDefinition AudioDomain { framework: _JitFramework rate: 48000 parentDomain: RootDomain }
+
+signal Out { domain: AudioDomain default: 0.0 type: Real }
+trigger ResetOsc { domain: AudioDomain }
+
+Generators::Oscillator(frequency: 480.0 reset: ResetOsc) >> Out;

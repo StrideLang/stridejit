@@ -166,6 +166,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 
   CallableType callType;
   bool calleeNeedsState{false};
@@ -200,6 +203,9 @@ public:
   codegen(StrideCompiler &state) override;
 
   bool writesTo(const std::string &varName) const override;
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override;
 
   std::string command;
   std::vector<std::unique_ptr<ExprAST>> InArgs;

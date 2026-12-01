@@ -27,6 +27,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <variant>
 
@@ -54,6 +55,10 @@ public:
   codegen(StrideCompiler &state) = 0;
 
   virtual bool writesTo(const std::string &varName) const { return false; }
+
+  virtual void collectReferencedVars(std::set<std::string> &readVars,
+                                     std::set<std::string> &writeVars,
+                                     std::set<std::string> &portProps) const {}
 
   int m_line{-1};
   int m_column{-1};

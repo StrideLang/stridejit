@@ -45,6 +45,15 @@ public:
   codegen(StrideCompiler &state) override;
   std::vector<std::unique_ptr<ExprAST>> &elements() { return members; }
   Type getType() { return mType; }
+  void collectReferencedVars(std::set<std::string> &readVars,
+                             std::set<std::string> &writeVars,
+                             std::set<std::string> &portProps) const override {
+    for (const auto &m : members) {
+      if (m) {
+        m->collectReferencedVars(readVars, writeVars, portProps);
+      }
+    }
+  }
 
 private:
   std::vector<std::unique_ptr<ExprAST>> members;

@@ -2,6 +2,7 @@
 #include <cmath>
 
 #include "stride/stridejit/strideenvironment.hpp"
+#include "llvm/Support/raw_ostream.h"
 
 namespace {
 
@@ -275,6 +276,150 @@ TEST(JITDomainTest, DomainIO) {
                                  "RootDomain")
             .value_or(0.0);
   EXPECT_FLOAT_EQ(out, cos(1.0));
+}
+
+TEST(JITDomainTest, MultidomainModuleOscillatorSplit) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "multidomain_module_split.stride"));
+  std::string ir;
+  {
+    llvm::raw_string_ostream os(ir);
+    strenv.mStrideEnv.TheModule->print(os, nullptr);
+  }
+  EXPECT_NE(ir.find("FrequencyPort_domain"), std::string::npos);
+  EXPECT_NE(ir.find("OutputPort_domain"), std::string::npos);
+
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto *freqPtr = strenv.getGlobal<double>("Freq");
+  auto *outPtr = strenv.getGlobal<double>("Out");
+  ASSERT_TRUE(freqPtr != nullptr);
+  ASSERT_TRUE(outPtr != nullptr);
+
+  auto initCtrl = strenv.getFunction("ControlDomain_init");
+  auto initAudio = strenv.getFunction("AudioDomain_init");
+  auto procCtrl = strenv.getFunction("ControlDomain_process");
+  auto procAudio = strenv.getFunction("AudioDomain_process");
+  ASSERT_TRUE((bool)initCtrl);
+  ASSERT_TRUE((bool)initAudio);
+  ASSERT_TRUE((bool)procCtrl);
+  ASSERT_TRUE((bool)procAudio);
+
+  initCtrl->toPtr<void (*)()>()();
+  initAudio->toPtr<void (*)()>()();
+  auto *ctrlTick = procCtrl->toPtr<void (*)()>();
+  auto *audioTick = procAudio->toPtr<void (*)()>();
+
+  const double twoPi = 6.28318530717958647692;
+  const double inc480 = 480.0 * twoPi / 48000.0;
+
+  ctrlTick();
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(0.0), 1e-6);
+
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(inc480), 1e-6);
+
+  *freqPtr = 960.0;
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(2.0 * inc480), 1e-6);
+
+  ctrlTick();
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(3.0 * inc480), 1e-6);
+  audioTick();
+  const double inc960 = 960.0 * twoPi / 48000.0;
+  EXPECT_NEAR(*outPtr, std::sin(3.0 * inc480 + inc960), 1e-6);
+}
+
+TEST(JITDomainTest, MultidomainModuleLiteralParamInReset) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "multidomain_module_literal_reset.stride"));
+  std::string ir;
+  {
+    llvm::raw_string_ostream os(ir);
+    strenv.mStrideEnv.TheModule->print(os, nullptr);
+  }
+
+  std::string resetBody;
+  {
+    auto *fn = strenv.mStrideEnv.TheModule->getFunction("AudioDomain_reset");
+    ASSERT_NE(fn, nullptr);
+    llvm::raw_string_ostream os(resetBody);
+    fn->print(os);
+  }
+  std::string procBody;
+  {
+    auto *fn = strenv.mStrideEnv.TheModule->getFunction("AudioDomain_process");
+    ASSERT_NE(fn, nullptr);
+    llvm::raw_string_ostream os(procBody);
+    fn->print(os);
+  }
+  EXPECT_NE(resetBody.find("FrequencyPort_domain"), std::string::npos);
+  EXPECT_EQ(procBody.find("FrequencyPort_domain"), std::string::npos);
+  EXPECT_NE(procBody.find("OutputPort_domain"), std::string::npos);
+
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto *outPtr = strenv.getGlobal<double>("Out");
+  auto *resetPtr = strenv.getGlobal<bool>("ResetOsc");
+  ASSERT_TRUE(outPtr != nullptr);
+  ASSERT_TRUE(resetPtr != nullptr);
+
+  auto initAudio = strenv.getFunction("AudioDomain_init");
+  auto resetAudio = strenv.getFunction("AudioDomain_reset");
+  auto procAudio = strenv.getFunction("AudioDomain_process");
+  ASSERT_TRUE((bool)initAudio);
+  ASSERT_TRUE((bool)resetAudio);
+  ASSERT_TRUE((bool)procAudio);
+
+  initAudio->toPtr<void (*)()>()();
+  auto *audioReset = resetAudio->toPtr<void (*)()>();
+  auto *audioTick = procAudio->toPtr<void (*)()>();
+
+  const double twoPi = 6.28318530717958647692;
+  const double inc480 = 480.0 * twoPi / 48000.0;
+
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(0.0), 1e-6);
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(inc480), 1e-6);
+
+  *resetPtr = true;
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(0.0), 1e-6);
+  *resetPtr = false;
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(inc480), 1e-6);
+
+  audioReset();
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(0.0), 1e-6);
+  audioTick();
+  EXPECT_NEAR(*outPtr, std::sin(inc480), 1e-6);
+}
+
+TEST(JITDomainTest, MultidomainModuleSameDomainCollapse) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "multidomain_module_same_domain.stride"));
+  std::string ir;
+  {
+    llvm::raw_string_ostream os(ir);
+    strenv.mStrideEnv.TheModule->print(os, nullptr);
+  }
+  std::string procBody;
+  {
+    auto *fn = strenv.mStrideEnv.TheModule->getFunction("AudioDomain_process");
+    ASSERT_NE(fn, nullptr);
+    llvm::raw_string_ostream os(procBody);
+    fn->print(os);
+  }
+  auto freqCallPos = procBody.find("__FrequencyPort_domain");
+  auto outCallPos = procBody.find("__OutputPort_domain");
+  ASSERT_NE(freqCallPos, std::string::npos);
+  ASSERT_NE(outCallPos, std::string::npos);
+  EXPECT_LT(freqCallPos, outCallPos);
 }
 
 } // namespace

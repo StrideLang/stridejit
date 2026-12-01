@@ -472,6 +472,25 @@ public:
   std::map<std::string, std::vector<std::string>> triggerLatches;
 
   std::map<ASTNode, StateStructInfo> stateStructMap;
+  std::map<ASTNode, llvm::GlobalVariable *> sharedModuleStateGlobals;
+  std::map<std::string, std::vector<ASTNode>> sharedModuleStateOwners;
+
+  struct ModuleSliceInfo {
+    std::string internalDomain;
+    std::string llvmFuncName;
+    std::vector<size_t> outArgIndices;
+    std::vector<size_t> inArgIndices;
+    std::vector<size_t> propArgIndices;
+    std::vector<std::string> externalArgNames;
+    std::vector<std::string> portPropKeys;
+    bool needsState = false;
+    bool readsPersistentState = false;
+  };
+  struct MultidomainModulePlan {
+    bool isMultidomain = false;
+    std::vector<ModuleSliceInfo> slices;
+  };
+  std::map<std::string, MultidomainModulePlan> moduleSlicePlans;
   llvm::Value *currentFunctionStatePtr{nullptr};
   const StateStructInfo *currentFunctionStateInfo{nullptr};
   ASTNode m_tree{nullptr};
