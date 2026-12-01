@@ -35,4 +35,5 @@ cmake --build build
 
 * **[StrideRuntime Static Library (`doc/runtime_library.md`)](doc/runtime_library.md)**: Usage guide for in-memory JIT and Ahead-of-Time (AOT) object linking, dead-code stripping, ABI data types (`StrideStringView`, `StrideFormatArg`), and complete runtime function reference.
 * **[Code Generation (`doc/code_geneartion.md`)](doc/code_geneartion.md)**: Domain memory layout, persistence, and code generator state structs.
+* **[Validating Interrupt-Driven Event Domains (`doc/interrupt_testing.md`)](doc/interrupt_testing.md)**: ELF/disassembly checks, `stridejit` simulated execution, instruction-set simulation, and hardware-in-the-loop verification for `eventDomain`s.
 
