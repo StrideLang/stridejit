@@ -466,19 +466,78 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
   const std::string strideRoot = !m_strideRoot.empty()
                                      ? m_strideRoot
                                      : ASTFunctions::getDefaultStrideRoot();
+  ComponentDiscoveryOptions compOpts = m_componentOpts;
+  if (compOpts.strideRoot.empty()) {
+    compOpts.strideRoot = strideRoot;
+  }
   CodeResolver resolver(tree, strideRoot, SystemConfiguration(),
-                        featResolver.resolvedConfig());
+                        featResolver.resolvedConfig(), compOpts,
+                        m_includePaths);
   resolver.process();
   // Errors the resolver can't compile past, such as a gpioPin the board
   // can't support. Its warnings, such as a framework's support level, don't
-  // stop the build.
+  // stop the build (unless --deny-warnings is active).
   bool resolved = true;
   for (const auto &error : resolver.getErrors()) {
-    if (error.severity == LangError::Error) {
+    if (error.severity == LangError::Error || m_denyWarnings) {
       LOG_ERROR() << error.getErrorText() << std::endl;
       resolved = false;
     } else {
       LOG_WARNING() << error.getErrorText() << std::endl;
+    }
+  }
+
+  // Record active components, validate systemDependencies opt-in, and collect
+  // declared @symbol allowlists for native JIT components.
+  if (auto sys = resolver.getSystem()) {
+    for (const auto &comp : sys->activeComponents()) {
+      bool exists = false;
+      for (const auto &existing : m_activeComponents) {
+        if (existing.name == comp.name && existing.version == comp.version) {
+          exists = true;
+          break;
+        }
+      }
+      if (!exists) {
+        m_activeComponents.push_back(comp);
+      }
+      for (const auto &sysDep : comp.systemDependencies) {
+        bool allowed =
+            m_allowSystemLibs ||
+            std::find(m_allowedSystemLibs.begin(), m_allowedSystemLibs.end(),
+                      sysDep) != m_allowedSystemLibs.end();
+        if (!allowed) {
+          LOG_ERROR() << "Component '" << comp.name
+                      << "' requires system library '" << sysDep
+                      << "'; pass --allow-system-libs or --allow-system-lib="
+                      << sysDep << std::endl;
+          resolved = false;
+        }
+      }
+    }
+  }
+  if (tree) {
+    for (const auto &child : tree->getChildren()) {
+      if (!child || child->getNodeType() != AST::Declaration) {
+        continue;
+      }
+      auto decl = std::static_pointer_cast<DeclarationNode>(child);
+      if (decl->getEntityType() != "platformModule") {
+        continue;
+      }
+      auto compNameProp = decl->getCompilerProperty("_component_name");
+      if (!compNameProp || compNameProp->getNodeType() != AST::String) {
+        continue;
+      }
+      std::string compName =
+          std::static_pointer_cast<ValueNode>(compNameProp)->getStringValue();
+      std::string proc = ASTQuery::stringProperty(decl, "processing");
+      if (!proc.empty() && proc[0] == '@') {
+        auto &syms = m_componentSymbols[compName];
+        if (std::find(syms.begin(), syms.end(), proc) == syms.end()) {
+          syms.push_back(proc);
+        }
+      }
     }
   }
   if (resolved && m_validate) {
@@ -3370,6 +3429,40 @@ bool StrideEnvironment::compileInMemory() {
   JIT->getMainJITDylib().addGenerator(llvm::cantFail(
       llvm::orc::DynamicLibrarySearchGenerator::GetForCurrentProcess(
           JIT->getDataLayout().getGlobalPrefix())));
+
+  // Load any active native components into their isolated per-component JITDylibs.
+  if (!m_activeComponents.empty()) {
+    std::string hostTriple = llvm::sys::getDefaultTargetTriple();
+    for (const auto &comp : m_activeComponents) {
+      if (!comp.native) {
+        continue;
+      }
+      std::string matchedJitPath;
+      for (const auto &nt : comp.nativeTargets) {
+        if (!nt.jitPath.empty() &&
+            (nt.triple == hostTriple ||
+             hostTriple.rfind(nt.triple, 0) == 0 ||
+             nt.triple.rfind(hostTriple, 0) == 0)) {
+          matchedJitPath =
+              (std::filesystem::path(comp.rootDir) / nt.jitPath).generic_string();
+          break;
+        }
+      }
+      if (!matchedJitPath.empty()) {
+        std::vector<std::string> allowedSyms;
+        if (auto it = m_componentSymbols.find(comp.name);
+            it != m_componentSymbols.end()) {
+          allowedSyms = it->second;
+        }
+        std::string loadErr;
+        if (!loadComponentLibrary(comp.name, matchedJitPath, allowedSyms,
+                                  loadErr)) {
+          LOG_ERROR() << loadErr << std::endl;
+          return false;
+        }
+      }
+    }
+  }
   llvm::orc::SymbolMap M;
   llvm::orc::MangleAndInterner Mangle(JIT->getExecutionSession(),
                                       JIT->getDataLayout());

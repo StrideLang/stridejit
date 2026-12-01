@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "stride/parser/ast.h"
+#include "stride/stridegen/componentregistry.hpp"
 #include "stride/stridejit/statelayout.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/cachemanager.h"
@@ -476,6 +477,20 @@ public:
   bool allowNative() const { return m_allowNative; }
   void setAllowSystemLibs(bool allow) { m_allowSystemLibs = allow; }
   bool allowSystemLibs() const { return m_allowSystemLibs; }
+  void setAllowedSystemLibs(const std::vector<std::string> &libs) {
+    m_allowedSystemLibs = libs;
+  }
+  void setDenyWarnings(bool deny) { m_denyWarnings = deny; }
+  bool denyWarnings() const { return m_denyWarnings; }
+  void setComponentDiscoveryOptions(const ComponentDiscoveryOptions &opts) {
+    m_componentOpts = opts;
+  }
+  const ComponentDiscoveryOptions &componentDiscoveryOptions() const {
+    return m_componentOpts;
+  }
+  const std::vector<ComponentManifest> &activeComponents() const {
+    return m_activeComponents;
+  }
 
 private:
   mutable std::optional<llvm::DataLayout> m_dataLayout;
@@ -545,6 +560,11 @@ private:
   bool m_useDefaultFeatures{true};
   bool m_allowNative{false};
   bool m_allowSystemLibs{false};
+  std::vector<std::string> m_allowedSystemLibs;
+  bool m_denyWarnings{false};
+  ComponentDiscoveryOptions m_componentOpts;
+  std::vector<ComponentManifest> m_activeComponents;
+  std::map<std::string, std::vector<std::string>> m_componentSymbols;
 };
 
 template <typename T> T *StrideEnvironment::getGlobal(std::string varName) {
