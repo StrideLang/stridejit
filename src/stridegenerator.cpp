@@ -5681,44 +5681,31 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     }
   }
 
-  auto hasResetPortOrSignal = [&]() -> bool {
+  auto hasResetDomainEntity = [&]() -> bool {
     if (!funcDecl) {
       return false;
     }
-    if (auto portsList = funcDecl->getPropertyValue("ports")) {
-      for (const auto &pNode : portsList->getChildren()) {
-        if (!pNode || pNode->getNodeType() != AST::Declaration) {
+    if (auto entitiesList = funcDecl->getPropertyValue("entities")) {
+      for (const auto &eNode : entitiesList->getChildren()) {
+        if (!eNode || (eNode->getNodeType() != AST::Declaration &&
+                       eNode->getNodeType() != AST::ArrayDeclaration)) {
           continue;
         }
-        auto pDecl = std::static_pointer_cast<DeclarationNode>(pNode);
-        if (pDecl->getEntityType() == "propertyInputPort") {
-          if (auto n = pDecl->getPropertyValue("name")) {
-            if (n->getNodeType() == AST::String &&
-                std::static_pointer_cast<ValueNode>(n)->getStringValue() ==
-                    "reset") {
-              return true;
-            }
-          }
-        }
-      }
-    }
-    if (nodeTree) {
-      for (const auto &p : nodeTree->persistent) {
-        if (p.first && (p.first->getNodeType() == AST::Declaration ||
-                        p.first->getNodeType() == AST::ArrayDeclaration)) {
-          auto pDecl = std::static_pointer_cast<DeclarationNode>(p.first);
-          if (pDecl->getPropertyValue("reset")) {
+        auto eDecl = std::static_pointer_cast<DeclarationNode>(eNode);
+        if (auto domProp = eDecl->getPropertyValue("domain")) {
+          if (domProp->getNodeType() != AST::None &&
+              ASTQuery::getNodeName(domProp) == "ResetDomain") {
             return true;
           }
         }
       }
     }
-    return false;
+    return domainExprs.count("ResetDomain") > 0;
   };
-  if (hasResetPortOrSignal()) {
-    state.modulesWithResetPorts.insert(funcName);
+  if (hasResetDomainEntity()) {
+    state.modulesWithResetDomainPorts.insert(funcName);
     if (funcDecl && !funcDecl->getName().empty()) {
-      state.modulesWithResetPorts.insert(funcDecl->getName());
+      state.modulesWithResetDomainPorts.insert(funcDecl->getName());
     }
   }
 

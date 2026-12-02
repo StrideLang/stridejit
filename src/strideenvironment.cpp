@@ -3328,11 +3328,11 @@ bool StrideEnvironment::isDirectApiCallable(const std::string &funcName,
         }
       }
     }
-    if (mStrideEnv.modulesWithResetPorts.count(cand)) {
+    if (mStrideEnv.modulesWithResetDomainPorts.count(cand)) {
       if (reason) {
         *reason = "Function '" + baseName +
-                  "' has reset ports and cannot be called directly through "
-                  "the API; call it through a domain instead.";
+                  "' has ResetDomain ports/entities and cannot be called "
+                  "directly through the API; call it through a domain instead.";
       }
       return false;
     }

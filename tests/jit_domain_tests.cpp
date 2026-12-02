@@ -461,9 +461,9 @@ TEST(JITDomainTest, RejectsDirectApiCallForMultidomainModuleAndSlices) {
   EXPECT_EQ(strenv.stepTick(sliceName), -1);
 }
 
-TEST(JITDomainTest, RejectsDirectApiCallForModuleWithResetPort) {
+TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
   std::filesystem::path tmpFile =
-      std::filesystem::temp_directory_path() / "stride_reset_port_api_test.stride";
+      std::filesystem::temp_directory_path() / "stride_reset_domain_api_test.stride";
   {
     std::ofstream f(tmpFile);
     f << "_domainDefinition ResetTestDom {\n"
@@ -475,21 +475,19 @@ TEST(JITDomainTest, RejectsDirectApiCallForModuleWithResetPort) {
       << "    outputs: [ signal OutSig { domain: ResetTestDom type: Real } ]\n"
       << "    domainFunctionCode: ''\n"
       << "}\n"
-      << "module CounterWithReset {\n"
+      << "module ResetDomainMod {\n"
       << "    ports: [\n"
-      << "        mainOutputPort OutPort { entity: Out },\n"
-      << "        propertyInputPort ResetPort { name: \"reset\" entity: Rst }\n"
+      << "        mainOutputPort OutPort { entity: Out }\n"
       << "    ]\n"
       << "    entities: [\n"
-      << "        switch Rst { default: off domain: OutPort.domain },\n"
-      << "        signal Acc { type: Real default: 0.0 reset: Rst domain: OutPort.domain },\n"
+      << "        signal Cached { type: Real default: 1.0 domain: ResetDomain },\n"
       << "        signal Out { type: Real domain: OutPort.domain }\n"
       << "    ]\n"
       << "    streams: [\n"
-      << "        Acc + 1.0 >> Acc >> Out;\n"
+      << "        Cached >> Out;\n"
       << "    ]\n"
       << "}\n"
-      << "CounterWithReset() >> OutSig;\n";
+      << "ResetDomainMod() >> OutSig;\n";
   }
 
   strd::StrideEnvironment strenv;
@@ -501,15 +499,15 @@ TEST(JITDomainTest, RejectsDirectApiCallForModuleWithResetPort) {
   EXPECT_TRUE(strenv.isDirectApiCallable("ResetTestDom_process"));
 
   std::string reason;
-  EXPECT_FALSE(strenv.isDirectApiCallable("CounterWithReset", &reason));
-  EXPECT_NE(reason.find("reset"), std::string::npos);
+  EXPECT_FALSE(strenv.isDirectApiCallable("ResetDomainMod", &reason));
+  EXPECT_NE(reason.find("ResetDomain"), std::string::npos);
 
-  auto modSym = strenv.getFunction("CounterWithReset");
+  auto modSym = strenv.getFunction("ResetDomainMod");
   EXPECT_FALSE((bool)modSym);
   if (!modSym) {
     llvm::consumeError(modSym.takeError());
   }
-  EXPECT_EQ(strenv.stepTick("CounterWithReset"), -1);
+  EXPECT_EQ(strenv.stepTick("ResetDomainMod"), -1);
 
   std::error_code ec;
   std::filesystem::remove(tmpFile, ec);
