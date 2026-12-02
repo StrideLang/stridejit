@@ -10,6 +10,7 @@
 #include "stride/testing/testreporter.hpp"
 #include "stride/testing/testspec.hpp"
 #include "stride/utils/cachemanager.h"
+#include "stride/utils/logger.h"
 
 namespace fs = std::filesystem;
 using namespace strd;
@@ -61,6 +62,7 @@ int main(int argc, char *argv[]) {
       return 0;
     } else if (arg == "-v" || arg == "--verbose") {
       verbose = true;
+      Logger::enableDebug();
     } else if (arg == "--no-cache") {
       CacheManager::instance().setEnabled(false);
 #ifdef _WIN32
@@ -289,6 +291,35 @@ int main(int argc, char *argv[]) {
                                             spec.functionName)
                        .has_value();
                  }});
+          }
+
+          // Initialize domain state (runs onInit and <domain>_reset, which
+          // populates reset-domain values such as multidomain module ports).
+          std::string initName = spec.functionName + "_init";
+          auto initInvokerSym = strenv.getFunction(initName + "_invoker");
+          if (initInvokerSym) {
+            auto initArgs = strenv.getFunctionArgs(initName);
+            std::vector<std::vector<uint8_t>> initScratch;
+            std::vector<void *> initPtrs(initArgs.size(), nullptr);
+            for (size_t i = 0; i < initArgs.size(); ++i) {
+              if (initArgs[i].role == FunctionArgInfo::Role::State) {
+                initPtrs[i] = state.get();
+              } else {
+                size_t elemSize = initArgs[i].type == DataType::INT32
+                                      ? sizeof(int32_t)
+                                      : (initArgs[i].type == DataType::BOOL
+                                             ? sizeof(uint8_t)
+                                             : sizeof(double));
+                size_t count = initArgs[i].count > 0 ? initArgs[i].count : 1;
+                initScratch.emplace_back(elemSize * count, 0);
+                initPtrs[i] = initScratch.back().data();
+              }
+            }
+            auto initFn =
+                reinterpret_cast<int32_t (*)(void **)>(initInvokerSym->getValue());
+            initFn(initPtrs.data());
+          } else {
+            llvm::consumeError(initInvokerSym.takeError());
           }
 
           auto res = runner.runTest(spec);

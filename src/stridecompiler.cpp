@@ -1652,9 +1652,11 @@ void StrideCompiler::buildNodeState(const CodeAnalysis::TypeTree &nodeTree) {
       if (var.first->getNodeType() == AST::Declaration ||
           var.first->getNodeType() == AST::ArrayDeclaration) {
         auto decl = std::static_pointer_cast<DeclarationNode>(var.first);
-        defaultVal =
-            makeDefaultConstant(decl->getPropertyValue("default"), varType,
-                                moduleScope);
+        ASTNode defaultNode = decl->getPropertyValue("default");
+        if (!defaultNode && decl->getEntityType() == "constant") {
+          defaultNode = decl->getPropertyValue("value");
+        }
+        defaultVal = makeDefaultConstant(defaultNode, varType, moduleScope);
         auto resetProp = decl->getPropertyValue("reset");
         if (resetProp) {
           info.varResetSignals[varName] = ASTQuery::getNodeName(resetProp);
