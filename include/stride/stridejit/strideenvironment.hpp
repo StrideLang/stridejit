@@ -439,6 +439,8 @@ public:
   int32_t invoke(const std::string &funcName, InvokerParameterList &params);
   int32_t stepTick(const std::string &domainOrFuncName, void *statePtr = nullptr,
                    const std::vector<void *> &inOutArgs = {});
+  bool isDirectApiCallable(const std::string &funcName,
+                           std::string *reason = nullptr) const;
 
   bool prepareTree(ASTNode tree);
 

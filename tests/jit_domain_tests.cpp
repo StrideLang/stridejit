@@ -1,5 +1,7 @@
 #include "gtest/gtest.h"
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 
 #include "stride/stridejit/strideenvironment.hpp"
 #include "llvm/Support/raw_ostream.h"
@@ -420,6 +422,97 @@ TEST(JITDomainTest, MultidomainModuleSameDomainCollapse) {
   ASSERT_NE(freqCallPos, std::string::npos);
   ASSERT_NE(outCallPos, std::string::npos);
   EXPECT_LT(freqCallPos, outCallPos);
+}
+
+TEST(JITDomainTest, RejectsDirectApiCallForMultidomainModuleAndSlices) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(
+      STRIDEJIT_TESTS_SOURCE_DIR "multidomain_module_literal_reset.stride",
+      /*emitAllFunctions=*/true));
+  strenv.initializeJIT();
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  EXPECT_TRUE(strenv.isDirectApiCallable("AudioDomain_init"));
+  EXPECT_TRUE(strenv.isDirectApiCallable("AudioDomain_process"));
+  auto domProc = strenv.getFunction("AudioDomain_process");
+  EXPECT_TRUE((bool)domProc);
+  if (!domProc) {
+    llvm::consumeError(domProc.takeError());
+  }
+
+  std::string sliceName;
+  for (const auto &[modName, plan] : strenv.mStrideEnv.moduleSlicePlans) {
+    if (plan.isMultidomain && !plan.slices.empty()) {
+      sliceName = plan.slices.front().llvmFuncName;
+      break;
+    }
+  }
+  ASSERT_FALSE(sliceName.empty());
+
+  std::string reason;
+  EXPECT_FALSE(strenv.isDirectApiCallable(sliceName, &reason));
+  EXPECT_NE(reason.find("multidomain"), std::string::npos);
+
+  auto sliceSym = strenv.getFunction(sliceName);
+  EXPECT_FALSE((bool)sliceSym);
+  if (!sliceSym) {
+    llvm::consumeError(sliceSym.takeError());
+  }
+  EXPECT_EQ(strenv.stepTick(sliceName), -1);
+}
+
+TEST(JITDomainTest, RejectsDirectApiCallForModuleWithResetPort) {
+  std::filesystem::path tmpFile =
+      std::filesystem::temp_directory_path() / "stride_reset_port_api_test.stride";
+  {
+    std::ofstream f(tmpFile);
+    f << "_domainDefinition ResetTestDom {\n"
+      << "    framework: _JitFramework\n"
+      << "    rate: 100\n"
+      << "    substitutions: []\n"
+      << "    domainIncludes: []\n"
+      << "    inputs: []\n"
+      << "    outputs: [ signal OutSig { domain: ResetTestDom type: Real } ]\n"
+      << "    domainFunctionCode: ''\n"
+      << "}\n"
+      << "module CounterWithReset {\n"
+      << "    ports: [\n"
+      << "        mainOutputPort OutPort { entity: Out },\n"
+      << "        propertyInputPort ResetPort { name: \"reset\" entity: Rst }\n"
+      << "    ]\n"
+      << "    entities: [\n"
+      << "        switch Rst { default: off domain: OutPort.domain },\n"
+      << "        signal Acc { type: Real default: 0.0 reset: Rst domain: OutPort.domain },\n"
+      << "        signal Out { type: Real domain: OutPort.domain }\n"
+      << "    ]\n"
+      << "    streams: [\n"
+      << "        Acc + 1.0 >> Acc >> Out;\n"
+      << "    ]\n"
+      << "}\n"
+      << "CounterWithReset() >> OutSig;\n";
+  }
+
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(tmpFile.string(), /*emitAllFunctions=*/true));
+  strenv.initializeJIT();
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  EXPECT_TRUE(strenv.isDirectApiCallable("ResetTestDom_init"));
+  EXPECT_TRUE(strenv.isDirectApiCallable("ResetTestDom_process"));
+
+  std::string reason;
+  EXPECT_FALSE(strenv.isDirectApiCallable("CounterWithReset", &reason));
+  EXPECT_NE(reason.find("reset"), std::string::npos);
+
+  auto modSym = strenv.getFunction("CounterWithReset");
+  EXPECT_FALSE((bool)modSym);
+  if (!modSym) {
+    llvm::consumeError(modSym.takeError());
+  }
+  EXPECT_EQ(strenv.stepTick("CounterWithReset"), -1);
+
+  std::error_code ec;
+  std::filesystem::remove(tmpFile, ec);
 }
 
 } // namespace

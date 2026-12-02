@@ -5681,6 +5681,47 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     }
   }
 
+  auto hasResetPortOrSignal = [&]() -> bool {
+    if (!funcDecl) {
+      return false;
+    }
+    if (auto portsList = funcDecl->getPropertyValue("ports")) {
+      for (const auto &pNode : portsList->getChildren()) {
+        if (!pNode || pNode->getNodeType() != AST::Declaration) {
+          continue;
+        }
+        auto pDecl = std::static_pointer_cast<DeclarationNode>(pNode);
+        if (pDecl->getEntityType() == "propertyInputPort") {
+          if (auto n = pDecl->getPropertyValue("name")) {
+            if (n->getNodeType() == AST::String &&
+                std::static_pointer_cast<ValueNode>(n)->getStringValue() ==
+                    "reset") {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    if (nodeTree) {
+      for (const auto &p : nodeTree->persistent) {
+        if (p.first && (p.first->getNodeType() == AST::Declaration ||
+                        p.first->getNodeType() == AST::ArrayDeclaration)) {
+          auto pDecl = std::static_pointer_cast<DeclarationNode>(p.first);
+          if (pDecl->getPropertyValue("reset")) {
+            return true;
+          }
+        }
+      }
+    }
+    return false;
+  };
+  if (hasResetPortOrSignal()) {
+    state.modulesWithResetPorts.insert(funcName);
+    if (funcDecl && !funcDecl->getName().empty()) {
+      state.modulesWithResetPorts.insert(funcDecl->getName());
+    }
+  }
+
   if (funcDecl->getEntityType() == "module" && domainExprs.size() > 1) {
     StrideCompiler::MultidomainModulePlan plan;
     plan.isMultidomain = true;

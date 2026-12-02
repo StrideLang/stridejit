@@ -491,6 +491,7 @@ public:
     std::vector<ModuleSliceInfo> slices;
   };
   std::map<std::string, MultidomainModulePlan> moduleSlicePlans;
+  std::set<std::string> modulesWithResetPorts;
   llvm::Value *currentFunctionStatePtr{nullptr};
   const StateStructInfo *currentFunctionStateInfo{nullptr};
   ASTNode m_tree{nullptr};

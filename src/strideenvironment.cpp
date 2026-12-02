@@ -3269,6 +3269,77 @@ int32_t StrideEnvironment::invoke(const std::string &funcName,
   return invoke(funcName, params.data());
 }
 
+bool StrideEnvironment::isDirectApiCallable(const std::string &funcName,
+                                            std::string *reason) const {
+  std::string baseName = funcName;
+  const std::string invSuffix = "_invoker";
+  if (baseName.size() > invSuffix.size() &&
+      baseName.compare(baseName.size() - invSuffix.size(), invSuffix.size(),
+                       invSuffix) == 0) {
+    baseName.erase(baseName.size() - invSuffix.size());
+  }
+
+  // Domain lifecycle/process functions are always valid API entry points.
+  for (const char *domSuffix : {"_process", "_init", "_reset", "_load"}) {
+    std::string suf(domSuffix);
+    if (baseName.size() > suf.size() &&
+        baseName.compare(baseName.size() - suf.size(), suf.size(), suf) == 0) {
+      std::string domPrefix = baseName.substr(0, baseName.size() - suf.size());
+      for (const auto &t : m_trees) {
+        if (t && ASTQuery::findDomainDeclaration(domPrefix, t)) {
+          return true;
+        }
+      }
+      if (mStrideEnv.m_tree &&
+          ASTQuery::findDomainDeclaration(domPrefix, mStrideEnv.m_tree)) {
+        return true;
+      }
+    }
+  }
+
+  std::vector<std::string> candidates{baseName};
+  if (auto mangled = mStrideEnv.mangler.resolveUnique(baseName)) {
+    candidates.push_back(*mangled);
+  }
+
+  for (const auto &cand : candidates) {
+    auto planIt = mStrideEnv.moduleSlicePlans.find(cand);
+    if (planIt != mStrideEnv.moduleSlicePlans.end() &&
+        planIt->second.isMultidomain) {
+      if (reason) {
+        *reason = "Function '" + baseName +
+                  "' is a multidomain module and cannot be called directly "
+                  "through the API; call it through a domain instead.";
+      }
+      return false;
+    }
+    for (const auto &[modName, plan] : mStrideEnv.moduleSlicePlans) {
+      if (!plan.isMultidomain) {
+        continue;
+      }
+      for (const auto &slice : plan.slices) {
+        if (slice.llvmFuncName == cand) {
+          if (reason) {
+            *reason = "Function '" + baseName +
+                      "' is a multidomain module slice and cannot be called "
+                      "directly through the API; call it through a domain instead.";
+          }
+          return false;
+        }
+      }
+    }
+    if (mStrideEnv.modulesWithResetPorts.count(cand)) {
+      if (reason) {
+        *reason = "Function '" + baseName +
+                  "' has reset ports and cannot be called directly through "
+                  "the API; call it through a domain instead.";
+      }
+      return false;
+    }
+  }
+  return true;
+}
+
 int32_t StrideEnvironment::stepTick(const std::string &domainOrFuncName,
                                    void *statePtr,
                                    const std::vector<void *> &inOutArgs) {
@@ -3283,6 +3354,12 @@ int32_t StrideEnvironment::stepTick(const std::string &domainOrFuncName,
         break;
       }
     }
+  }
+
+  std::string apiErr;
+  if (!isDirectApiCallable(targetFunc, &apiErr)) {
+    LOG_ERROR() << apiErr << std::endl;
+    return -1;
   }
 
   auto argInfos = getFunctionArgs(targetFunc);
@@ -3892,6 +3969,11 @@ llvm::Expected<llvm::orc::ExecutorAddr>
 StrideEnvironment::getFunction(std::string functionName) {
   if (!JIT) {
     return llvm::make_error<llvm::StringError>("JIT not available",
+                                               llvm::inconvertibleErrorCode());
+  }
+  std::string apiErr;
+  if (!isDirectApiCallable(functionName, &apiErr)) {
+    return llvm::make_error<llvm::StringError>(apiErr,
                                                llvm::inconvertibleErrorCode());
   }
   auto EntrySym = JIT->lookup(functionName.c_str());

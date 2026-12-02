@@ -37,3 +37,11 @@ cmake --build build
 * **[Code Generation (`doc/code_geneartion.md`)](doc/code_geneartion.md)**: Domain memory layout, persistence, and code generator state structs.
 * **[Validating Interrupt-Driven Event Domains (`doc/interrupt_testing.md`)](doc/interrupt_testing.md)**: ELF/disassembly checks, `stridejit` simulated execution, instruction-set simulation, and hardware-in-the-loop verification for `eventDomain`s.
 
+## Host / JIT API Invocation Contract
+
+Host code using `StrideEnvironment` (`getFunction`, `invoke`, `stepTick`) or generated AOT C headers should treat **domain functions** (`<Domain>_load`, `<Domain>_init`, `<Domain>_reset`, `<Domain>_process`) as the primary API entry points:
+
+* **Domains own lifecycle & scheduling:** Calling `<Domain>_init` runs `onInit` and `<Domain>_reset` (which populates reset-domain values and persistent defaults) before `<Domain>_process` steps ticks.
+* **Multidomain modules and modules with reset ports cannot be called directly:** Modules split across multiple domains (e.g. `ResetDomain` + `OutputPort.domain`) or modules declaring `reset` ports/signals must be instantiated inside a domain and invoked through that domain's functions. `StrideEnvironment::isDirectApiCallable` (enforced by `getFunction`, `invoke`, and `stepTick`) rejects direct calls to multidomain modules/slices and reset-port modules.
+* **Pure single-domain functions:** Stateless or single-domain functions/modules without reset ports may still be called directly when emitted (e.g. via `emitAllFunctions`).
+
