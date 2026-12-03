@@ -28,11 +28,11 @@ loop FillTable {
     ]
     entities: [
         signal Output[OutputPort.size] { type: Int }
-        iterator Out { entity: Output }
+        iterator Slot { entity: Output }
         sequence Seq { from: 0 step: 3 limit: OutputPort.size * 3 }
     ]
     streams: [
-        Seq >> Out;
+        Seq >> Slot;
     ]
 }
 

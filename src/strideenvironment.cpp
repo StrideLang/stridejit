@@ -542,10 +542,14 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
   }
   if (resolved && m_validate) {
     // The tree holds the library and framework declarations the program
-    // uses, which the validator walks too: only what is wrong in the
-    // program's own files is reported. strideroot has its own tests.
-    // Hardware layer files are checked against their schema instead.
+    // uses, which the validator walks too. What is wrong in strideroot is
+    // reported when the program is itself in strideroot (the library's own
+    // tests), not to every program that uses it. Hardware layer files are
+    // checked against their schema instead.
     CodeValidator validator(tree);
+    const bool programInRoot =
+        !tree->getFilename().empty() &&
+        isInsideDirectory(tree->getFilename(), strideRoot);
     std::map<std::string, bool> skippedFiles;
     auto skip = [&](const LangError &diagnostic) {
       auto skipped = skippedFiles.find(diagnostic.filename);
@@ -553,7 +557,8 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
         skipped =
             skippedFiles
                 .emplace(diagnostic.filename,
-                         isInsideDirectory(diagnostic.filename, strideRoot) ||
+                         (!programInRoot &&
+                          isInsideDirectory(diagnostic.filename, strideRoot)) ||
                              isHardwareLayerFile(diagnostic.filename))
                 .first;
       }
@@ -3328,11 +3333,13 @@ bool StrideEnvironment::isDirectApiCallable(const std::string &funcName,
         }
       }
     }
-    if (mStrideEnv.modulesWithResetDomainPorts.count(cand)) {
+    auto fixed = mStrideEnv.modulesWithFixedDomainEntities.find(cand);
+    if (fixed != mStrideEnv.modulesWithFixedDomainEntities.end()) {
       if (reason) {
-        *reason = "Function '" + baseName +
-                  "' has ResetDomain ports/entities and cannot be called "
-                  "directly through the API; call it through a domain instead.";
+        *reason = "Function '" + baseName + "' has entities in domain '" +
+                  fixed->second +
+                  "' and cannot be called directly through the API; call it "
+                  "through a domain instead.";
       }
       return false;
     }
@@ -3411,6 +3418,211 @@ std::string StrideEnvironment::getJitObjectTag() const {
     tag += "_board_" + m_boardOverride;
   }
   return tag;
+}
+
+std::string HostFunctionSignature::toString() const {
+  std::string text = typeName(result);
+  text += "(";
+  for (size_t i = 0; i < params.size(); ++i) {
+    text += (i ? ", " : "") + std::string(typeName(params[i]));
+  }
+  return text + ")";
+}
+
+const char *HostFunctionSignature::typeName(Type type) {
+  switch (type) {
+  case Type::Void:
+    return "void";
+  case Type::Bool:
+    return "bool";
+  case Type::I8:
+    return "int8_t";
+  case Type::I16:
+    return "int16_t";
+  case Type::I32:
+    return "int32_t";
+  case Type::I64:
+    return "int64_t";
+  case Type::Float:
+    return "float";
+  case Type::Double:
+    return "double";
+  case Type::Pointer:
+    return "void *";
+  case Type::Unchecked:
+    return "(struct)";
+  }
+  return "?";
+}
+
+namespace {
+
+bool matchesHostType(llvm::Type *type, HostFunctionSignature::Type host) {
+  using T = HostFunctionSignature::Type;
+  switch (host) {
+  case T::Void:
+    return type->isVoidTy();
+  case T::Bool:
+    return type->isIntegerTy(1);
+  case T::I8:
+    return type->isIntegerTy(8);
+  case T::I16:
+    return type->isIntegerTy(16);
+  case T::I32:
+    return type->isIntegerTy(32);
+  case T::I64:
+    return type->isIntegerTy(64);
+  case T::Float:
+    return type->isFloatTy();
+  case T::Double:
+    return type->isDoubleTy();
+  case T::Pointer:
+    return type->isPointerTy();
+  case T::Unchecked:
+    return true;
+  }
+  return false;
+}
+
+// An LLVM type as the C type it stands for, for messages
+std::string cTypeName(llvm::Type *type) {
+  if (type->isVoidTy()) {
+    return "void";
+  }
+  if (type->isIntegerTy(1)) {
+    return "bool";
+  }
+  if (type->isIntegerTy()) {
+    return "int" + std::to_string(type->getIntegerBitWidth()) + "_t";
+  }
+  if (type->isFloatTy()) {
+    return "float";
+  }
+  if (type->isDoubleTy()) {
+    return "double";
+  }
+  if (type->isPointerTy()) {
+    return "void *";
+  }
+  return "(struct)";
+}
+
+std::string cSignature(llvm::FunctionType *type) {
+  std::string text = cTypeName(type->getReturnType()) + "(";
+  for (unsigned i = 0; i < type->getNumParams(); ++i) {
+    text += (i ? ", " : "") + cTypeName(type->getParamType(i));
+  }
+  return text + ")";
+}
+
+// The platformModule whose processing calls the symbol, to point at it
+std::shared_ptr<DeclarationNode>
+findPlatformModuleCalling(const std::vector<ASTNode> &trees,
+                          const std::string &symbol) {
+  for (const auto &tree : trees) {
+    if (!tree) {
+      continue;
+    }
+    for (const auto &child : tree->getChildren()) {
+      if (!child || child->getNodeType() != AST::Declaration) {
+        continue;
+      }
+      auto decl = std::static_pointer_cast<DeclarationNode>(child);
+      if (decl->getEntityType() != "platformModule") {
+        continue;
+      }
+      auto processing = ASTQuery::stringProperty(decl, "processing");
+      auto at = processing.find("@" + symbol);
+      if (at == std::string::npos) {
+        continue;
+      }
+      auto after = at + 1 + symbol.size();
+      if (after == processing.size() ||
+          !(std::isalnum(static_cast<unsigned char>(processing[after])) ||
+            processing[after] == '_')) {
+        return decl;
+      }
+    }
+  }
+  return nullptr;
+}
+
+} // namespace
+
+void StrideEnvironment::registerBuiltinHostFunctions() {
+  registerHostFunction("sin", static_cast<double (*)(double)>(&std::sin));
+  registerHostFunction("cos", static_cast<double (*)(double)>(&std::cos));
+  registerHostFunction("tan", static_cast<double (*)(double)>(&std::tan));
+  registerHostFunction("__stride_Greater_d_dd", &__stride_Greater_d_dd);
+  registerHostFunction("__stride_jit_random_int", &__stride_jit_random_int);
+  registerHostFunction("__stride_jit_sleep", &__stride_jit_sleep);
+  registerHostFunction("__stride_jit_sleep_tick_ready", &__stride_jit_sleep_tick_ready);
+  registerHostFunction("__stride_jit_gpio_write", &__stride_jit_gpio_write);
+  registerHostFunction("__stride_jit_gpio_read", &__stride_jit_gpio_read);
+  registerHostFunction("__stride_jit_gpio_modify", &__stride_jit_gpio_modify);
+  registerHostFunction("__stride_jit_string_store", &__stride_jit_string_store);
+  registerHostFunction("__stride_jit_string_substring", &__stride_jit_string_substring);
+  registerHostFunction("__stride_jit_string_trim", &__stride_jit_string_trim);
+  registerHostFunction("__stride_jit_string_trim_left", &__stride_jit_string_trim_left);
+  registerHostFunction("__stride_jit_string_trim_right", &__stride_jit_string_trim_right);
+  registerHostFunction("__stride_jit_string_find", &__stride_jit_string_find);
+  registerHostFunction("__stride_jit_string_find_last", &__stride_jit_string_find_last);
+  registerHostFunction("__stride_jit_string_contains", &__stride_jit_string_contains);
+  registerHostFunction("__stride_jit_string_starts_with", &__stride_jit_string_starts_with);
+  registerHostFunction("__stride_jit_string_ends_with", &__stride_jit_string_ends_with);
+  registerHostFunction("__stride_jit_string_equal", &__stride_jit_string_equal);
+  registerHostFunction("__stride_jit_string_compare", &__stride_jit_string_compare);
+  registerHostFunction("__stride_jit_string_length", &__stride_jit_string_length);
+  registerHostFunction("__stride_jit_string_is_empty", &__stride_jit_string_is_empty);
+  registerHostFunction("__stride_jit_string_parse_int", &__stride_jit_string_parse_int);
+  registerHostFunction("__stride_jit_string_parse_real", &__stride_jit_string_parse_real);
+  registerHostFunction("__stride_jit_string_println", &__stride_jit_string_println);
+  registerHostFunction("__stride_jit_string_print", &__stride_jit_string_print);
+  registerHostFunction("__stride_jit_string_tokenize", &__stride_jit_string_tokenize);
+  registerHostFunction("__stride_jit_string_concat_n", &__stride_jit_string_concat_n);
+  registerHostFunction("__stride_jit_string_format", &__stride_jit_string_format);
+  registerHostFunction("__stride_jit_string_repeat", &__stride_jit_string_repeat);
+  registerHostFunction("__stride_jit_string_token_at", &__stride_jit_string_token_at);
+  registerHostFunction("__stride_jit_string_token_count", &__stride_jit_string_token_count);
+}
+
+bool StrideEnvironment::checkHostFunctions(const llvm::Module &module) {
+  m_uncheckedHostFunctions.clear();
+  bool ok = true;
+  for (const auto &function : module.functions()) {
+    if (!function.isDeclaration() || function.isIntrinsic()) {
+      continue;
+    }
+    std::string name = function.getName().str();
+    auto registered = m_hostFunctions.find(name);
+    if (registered == m_hostFunctions.end()) {
+      m_uncheckedHostFunctions.push_back(name);
+      continue;
+    }
+    const auto &host = registered->second.signature;
+    auto *type = function.getFunctionType();
+    bool same = !type->isVarArg() && type->getNumParams() == host.params.size() &&
+                matchesHostType(type->getReturnType(), host.result);
+    for (unsigned i = 0; same && i < type->getNumParams(); ++i) {
+      same = matchesHostType(type->getParamType(i), host.params[i]);
+    }
+    if (same) {
+      continue;
+    }
+    ok = false;
+    std::string where;
+    if (auto decl = findPlatformModuleCalling(m_trees, name)) {
+      where = decl->getFilename() + ":" + std::to_string(decl->getLine()) +
+              ": platformModule " + decl->getName() + " ";
+    }
+    LOG_ERROR() << where << "calls " << name << " as "
+                << cSignature(type) << ", but the host function is "
+                << host.toString()
+                << ". Make the platformModule's inputs and outputs match the "
+                   "C function."
+                << std::endl;
+  }
+  return ok;
 }
 
 bool StrideEnvironment::compileInMemory() {
@@ -3540,63 +3752,24 @@ bool StrideEnvironment::compileInMemory() {
       }
     }
   }
+  registerBuiltinHostFunctions();
+  if (mStrideEnv.TheModule && !checkHostFunctions(*mStrideEnv.TheModule)) {
+    return false;
+  }
   llvm::orc::SymbolMap M;
   llvm::orc::MangleAndInterner Mangle(JIT->getExecutionSession(),
                                       JIT->getDataLayout());
+  for (const auto &[name, function] : m_hostFunctions) {
 #if LLVM_VERSION_MAJOR >= 15
-  auto regSym = [&](const char *name, auto *fnPtr) {
-#if LLVM_VERSION_MAJOR >= 15
-    M[Mangle(name)] =
-        llvm::orc::ExecutorSymbolDef(llvm::orc::ExecutorAddr::fromPtr(fnPtr),
-                                     llvm::JITSymbolFlags::Exported);
+    M[Mangle(name)] = llvm::orc::ExecutorSymbolDef(
+        llvm::orc::ExecutorAddr::fromPtr(function.address),
+        llvm::JITSymbolFlags::Exported);
 #else
     M[Mangle(name)] = llvm::JITEvaluatedSymbol(
-        llvm::pointerToJITTargetAddress(fnPtr),
+        llvm::pointerToJITTargetAddress(function.address),
         llvm::JITSymbolFlags::Exported);
 #endif
-  };
-#else
-  auto regSym = [&](const char *name, auto *fnPtr) {
-    M[Mangle(name)] =
-        llvm::JITEvaluatedSymbol(llvm::pointerToJITTargetAddress(fnPtr),
-                                 llvm::JITSymbolFlags::Exported);
-  };
-#endif
-  regSym("sin", static_cast<double (*)(double)>(&std::sin));
-  regSym("cos", static_cast<double (*)(double)>(&std::cos));
-  regSym("tan", static_cast<double (*)(double)>(&std::tan));
-  regSym("__stride_Greater_d_dd", &__stride_Greater_d_dd);
-  regSym("__stride_jit_random_int", &__stride_jit_random_int);
-  regSym("__stride_jit_sleep", &__stride_jit_sleep);
-  regSym("__stride_jit_sleep_tick_ready", &__stride_jit_sleep_tick_ready);
-  regSym("__stride_jit_gpio_write", &__stride_jit_gpio_write);
-  regSym("__stride_jit_gpio_read", &__stride_jit_gpio_read);
-  regSym("__stride_jit_gpio_modify", &__stride_jit_gpio_modify);
-  regSym("__stride_jit_string_store", &__stride_jit_string_store);
-  regSym("__stride_jit_string_substring", &__stride_jit_string_substring);
-  regSym("__stride_jit_string_trim", &__stride_jit_string_trim);
-  regSym("__stride_jit_string_trim_left", &__stride_jit_string_trim_left);
-  regSym("__stride_jit_string_trim_right", &__stride_jit_string_trim_right);
-  regSym("__stride_jit_string_find", &__stride_jit_string_find);
-  regSym("__stride_jit_string_find_last", &__stride_jit_string_find_last);
-  regSym("__stride_jit_string_contains", &__stride_jit_string_contains);
-  regSym("__stride_jit_string_starts_with", &__stride_jit_string_starts_with);
-  regSym("__stride_jit_string_ends_with", &__stride_jit_string_ends_with);
-  regSym("__stride_jit_string_equal", &__stride_jit_string_equal);
-  regSym("__stride_jit_string_compare", &__stride_jit_string_compare);
-  regSym("__stride_jit_string_length", &__stride_jit_string_length);
-  regSym("__stride_jit_string_is_empty", &__stride_jit_string_is_empty);
-  regSym("__stride_jit_string_parse_int", &__stride_jit_string_parse_int);
-  regSym("__stride_jit_string_parse_real", &__stride_jit_string_parse_real);
-  regSym("__stride_jit_string_println", &__stride_jit_string_println);
-  regSym("__stride_jit_string_print", &__stride_jit_string_print);
-  regSym("__stride_jit_string_tokenize", &__stride_jit_string_tokenize);
-  regSym("__stride_jit_string_concat_n", &__stride_jit_string_concat_n);
-  regSym("__stride_jit_string_format", &__stride_jit_string_format);
-  regSym("__stride_jit_string_repeat", &__stride_jit_string_repeat);
-  regSym("__stride_jit_string_token_at", &__stride_jit_string_token_at);
-  regSym("__stride_jit_string_token_count", &__stride_jit_string_token_count);
-
+  }
   llvm::cantFail(JIT->getMainJITDylib().define(llvm::orc::absoluteSymbols(M)));
 
   m_dataLayout = JIT->getDataLayout();

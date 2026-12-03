@@ -491,7 +491,9 @@ public:
     std::vector<ModuleSliceInfo> slices;
   };
   std::map<std::string, MultidomainModulePlan> moduleSlicePlans;
-  std::set<std::string> modulesWithResetDomainPorts;
+  // Modules with an entity in a domain named outright (not port-relative),
+  // by function name, with that domain: only callable through a domain
+  std::map<std::string, std::string> modulesWithFixedDomainEntities;
   llvm::Value *currentFunctionStatePtr{nullptr};
   const StateStructInfo *currentFunctionStateInfo{nullptr};
   ASTNode m_tree{nullptr};

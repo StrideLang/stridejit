@@ -23,7 +23,7 @@ module Accumulator {
     entities: [
         signal Input { type: Int domain: OutputPort.domain }
         signal Output { type: Int domain: OutputPort.domain }
-        signal Total { default: 0 type: Int reset: Reset domain: OutputPort.domain }
+        signal Total { default: 0 type: Int domain: OutputPort.domain }
     ]
     streams: [
         Total + Input >> Total;
@@ -35,7 +35,7 @@ loop TestLoop {
 	entities: [
 		signal Input[InputPort.size] { type: Int domain: OutputPort.domain }
 		signal Output { default: 0 type: Int domain: OutputPort.domain }
-		signal Index { default: 0 type: Int reset: Reset domain: OutputPort.domain }
+		signal Index { default: 0 type: Int domain: OutputPort.domain }
 		switch Done { default: off domain: OutputPort.domain }
         signal T1 { type: Int domain: OutputPort.domain }
         signal T2 { type: Int domain: OutputPort.domain }

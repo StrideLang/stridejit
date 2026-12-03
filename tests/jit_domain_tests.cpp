@@ -475,6 +475,11 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
       << "    outputs: [ signal OutSig { domain: ResetTestDom type: Real } ]\n"
       << "    domainFunctionCode: ''\n"
       << "}\n"
+      << "_domainDefinition ResetDomain {\n"
+      << "    framework: _JitFramework\n"
+      << "    rate: none\n"
+      << "    parentDomain: ResetTestDom\n"
+      << "}\n"
       << "module ResetDomainMod {\n"
       << "    ports: [\n"
       << "        mainOutputPort OutPort { entity: Out }\n"
@@ -490,6 +495,8 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
       << "ResetDomainMod() >> OutSig;\n";
   }
 
+  // A module with an entity in a declared domain of its own (ResetDomain,
+  // not OutPort.domain) runs only through the domains that use it
   strd::StrideEnvironment strenv;
   ASSERT_TRUE(strenv.generateIr(tmpFile.string(), /*emitAllFunctions=*/true));
   strenv.initializeJIT();
@@ -500,7 +507,8 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
 
   std::string reason;
   EXPECT_FALSE(strenv.isDirectApiCallable("ResetDomainMod", &reason));
-  EXPECT_NE(reason.find("ResetDomain"), std::string::npos);
+  EXPECT_NE(reason.find("cannot be called directly"), std::string::npos)
+      << reason;
 
   auto modSym = strenv.getFunction("ResetDomainMod");
   EXPECT_FALSE((bool)modSym);

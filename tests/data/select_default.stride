@@ -14,6 +14,6 @@ _domainDefinition RootDomain {
 	domainFunctionCode: ''
 }
 
-# whenOff left out: it defaults to the input
-In >> Select(condition: Pick whenOn: 7) >> Chosen;
-In >> Select(condition: Pick whenOn: 7 whenOff: 9) >> Both;
+# The condition is the main input; passing In as whenOff keeps it when off
+Pick >> Select(whenOn: 7 whenOff: In) >> Chosen;
+Pick >> Select(whenOn: 7 whenOff: 9) >> Both;

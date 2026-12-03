@@ -1,0 +1,14 @@
+# A platformModule that declares a Switch output for a host function that
+# returns int32_t (int32_t __stride_test_host_triple(int32_t)): the call
+# would read the wrong bits. The template writes the call without types,
+# so only the host function check can catch it.
+platformModule __HostTripleAsSwitch {
+    inputs: [Int]
+    outputs: [Switch]
+    processing: "%%outtokens:0%% = @__stride_test_host_triple %%intokens:0%%"
+    inherits: [_Signal]
+}
+
+signal In { type: Int default: 5 domain: RootDomain }
+switch Out { default: off domain: RootDomain }
+In >> __HostTripleAsSwitch() >> Out;

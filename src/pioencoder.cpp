@@ -258,7 +258,7 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
     if (!sDecl) {
       return out;
     }
-    if (auto sp = sDecl->getPropertyValue("streams")) {
+    if (auto sp = sDecl->getPropertyValue("onProcess")) {
       if (sp->getNodeType() == AST::List) {
         for (const auto &c : sp->getChildren()) {
           if (c && c->getNodeType() == AST::Stream) {

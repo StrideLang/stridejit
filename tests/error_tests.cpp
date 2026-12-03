@@ -43,24 +43,24 @@ TEST(JITErrorTest, SyntaxError) {
   remove(syntax_error_file);
 }
 
+// A program that parses but means nothing (a property the kind doesn't have,
+// names that aren't declared) fails to compile, with each mistake reported
 TEST(JITErrorTest, SemanticError) {
-  // This might involve something like double declaration or unknown variable
-  // that the codegen catches if the parser doesn't.
   const char *semantic_error_file = "semantic_error.stride";
   std::ofstream out(semantic_error_file);
   out << "module TestModule { unknown: [In >> UnknownPort >> Out;] }"
       << std::endl;
   out.close();
 
+  strd::Logger::startBuffering();
   strd::StrideEnvironment strenv;
-  bool ret = strenv.generateIr(semantic_error_file);
-  // Depending on how much validation is in generateIr vs compileInMemory
-  EXPECT_TRUE(ret);
-  if (ret) {
-    ret = strenv.compileInMemory();
-    // TODO fix test case
-    // EXPECT_FALSE(ret);
-  }
+  EXPECT_FALSE(strenv.generateIr(semantic_error_file));
+  const std::string logs = strd::Logger::getBufferedOutput();
+  EXPECT_NE(logs.find("Invalid Port 'unknown' for type 'module'"),
+            std::string::npos)
+      << logs;
+  EXPECT_NE(logs.find("Undeclared Symbol 'UnknownPort'"), std::string::npos)
+      << logs;
 
   remove(semantic_error_file);
 }

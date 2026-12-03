@@ -24,7 +24,7 @@ loop AddTwo {
         signal Input { type: Int domain: OutputPort.domain }
         signal Output { default: 0 type: Int domain: OutputPort.domain }
         switch Done { default: off domain: OutputPort.domain }
-        signal Step { default: 0 type: Int domain: OutputPort.domain reset: Reset }
+        signal Step { default: 0 type: Int domain: OutputPort.domain }
     ]
     terminateWhen: Done
     streams: [

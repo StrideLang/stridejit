@@ -542,7 +542,7 @@ signal Word { type: UInt32 domain: PioTxDomain default: 0 }
 signal X { type: Int domain: PioTxDomain resources: [_PioRegX] default: 0 }
 
 state BitLoop {
-    streams: [
+    onProcess: [
         PioPull(block: on) >> Word;
         7 >> X;
         Word >> PioShiftOut(bits: 1 delay: 2);

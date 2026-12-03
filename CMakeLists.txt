@@ -158,6 +158,7 @@ set(STRIDEJIT_HEADERS
   include/stride/stridejit/namemangler.hpp
   include/stride/stridejit/pioencoder.hpp
   include/stride/stridejit/statelayout.hpp
+  include/stride/stridejit/hostfunction.hpp
 
   include/stride/stridejit/statemachine.hpp
   include/stride/stridejit/strideenvironment.hpp

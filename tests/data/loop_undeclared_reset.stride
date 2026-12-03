@@ -1,0 +1,79 @@
+# A loop whose Index names a reset trigger that is not declared (the
+# declaration is commented out). The code generator drops the reset;
+# validation reports it.
+_domainDefinition RootDomain {
+	framework: _JitFramework
+	# requiresResources: [_RootContext]
+	# providesResources: [_DomainFunction]
+	rate: -1 # -1 is 'one-shot/final' domain
+    substitutions: [ ]
+    domainIncludes: []
+    inputs: [
+		signal List[20] { domain: RootDomain  default: 1  type: Int}
+    ]
+    outputs: [
+        signal Out { domain: RootDomain type: Int }
+    ]
+	domainFunctionCode: ''
+}
+
+module Equal {
+    ports: [
+        mainOutputPort OutputPort {
+            name:       'output'
+            entity: Output
+        },
+        mainInputPort InputPort {
+            name:       'input'
+            entity: Input
+			meta: "A list with the two values to be compared"
+        }
+    ]
+    entities: [
+        signal Input[2] {domain: OutputPort.domain type: Int}
+		switch Output {domain: OutputPort.domain}
+    ]
+    streams: [
+       [Input[0], Input[1]] >> __Equal() >> Output;
+    ]
+    meta: "Compare two input values."
+}
+
+platformModule __Equal@Int_Bool {
+    inputs: [Int, Int]
+	outputs: [Switch]
+#    linkTo: []
+#    declarations: ['']
+    # initializations: ["// CPP Greater Init"]
+    processing: "%%outtokens:0%% = llvm::icmp eq %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+
+loop Add {
+	ports: [
+		mainInputPort InputPort {
+			entity: Input
+		}
+		mainOutputPort OutputPort {
+			entity: Output
+		}
+	]
+	entities: [
+		signal Input[InputPort.size] { type: Int }
+		signal Output {default: 0 type: Int }
+		signal Index { default: 0 type: Int reset: Reset }
+		switch Done { default: off }
+		# trigger Reset {}
+	]
+	# onExecution: Reset
+	terminateWhen: Done
+	streams: [
+		Input [ Index ] + Output >> Output ;
+		Index + 1 >> Index ;
+		[ Index , InputPort.size ] >> Equal() >> Done ;
+		
+	]
+}
+
+List >> Add() >> Out;

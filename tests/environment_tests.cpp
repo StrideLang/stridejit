@@ -760,9 +760,102 @@ TEST(MultiDomainTest, ValidatedValidProgramsCompile) {
 TEST(MultiDomainTest, ValidationRejectsUndeclaredReset) {
   strd::StrideEnvironment env;
   env.setValidate(true);
-  EXPECT_FALSE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop.stride"));
+  EXPECT_FALSE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop_undeclared_reset.stride"));
   strd::StrideEnvironment unvalidated;
-  EXPECT_TRUE(unvalidated.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop.stride"));
+  unvalidated.setValidate(false);
+  EXPECT_TRUE(unvalidated.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop_undeclared_reset.stride"));
+}
+
+// Validation is on unless turned off, for the JIT as for stride compile
+TEST(MultiDomainTest, ValidationIsOnByDefault) {
+  strd::StrideEnvironment env;
+  EXPECT_TRUE(env.isValidating());
+  EXPECT_FALSE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "loop_undeclared_reset.stride"));
+}
+
+// ============================================================================
+// Host functions: the C functions platformModules call
+// ============================================================================
+
+namespace {
+// Not exported: registering it is what makes it callable
+int32_t hostTriple(int32_t value) { return 3 * value; }
+} // namespace
+
+TEST(HostFunctionTest, SignatureFromCppType) {
+  using T = strd::HostFunctionSignature::Type;
+  auto signature = strd::HostFunctionSignature::of(&hostTriple);
+  EXPECT_EQ(signature.result, T::I32);
+  ASSERT_EQ(signature.params.size(), 1u);
+  EXPECT_EQ(signature.params[0], T::I32);
+  EXPECT_EQ(signature.toString(), "int32_t(int32_t)");
+  auto other = strd::HostFunctionSignature::of(
+      static_cast<bool (*)(double, const char *, uint8_t)>(nullptr));
+  EXPECT_EQ(other.toString(), "bool(double, void *, int8_t)");
+}
+
+// A registered host function whose type matches the declaration is bound
+// and called
+TEST(HostFunctionTest, MatchingSignatureCompilesAndRuns) {
+  strd::StrideEnvironment env;
+  env.registerHostFunction("__stride_test_host_triple", &hostTriple);
+  ASSERT_TRUE(
+      env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "host_function_match.stride"));
+  ASSERT_TRUE(env.compileInMemory());
+  EXPECT_TRUE(env.uncheckedHostFunctions().empty());
+  auto statePtr = env.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  env.invoke("RootDomain_process", args);
+  EXPECT_EQ(env.getStateVar<int32_t>(statePtr.get(), "Out", std::nullopt,
+                                     "RootDomain")
+                .value_or(-1),
+            15);
+}
+
+// A declaration that disagrees with the host function's type fails before
+// linking, naming the platformModule and both signatures
+TEST(HostFunctionTest, MismatchedSignatureFails) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment env;
+  env.registerHostFunction("__stride_test_host_triple", &hostTriple);
+  ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                             "host_function_mismatch.stride"));
+  EXPECT_FALSE(env.compileInMemory());
+  const std::string logs = strd::Logger::getBufferedOutput();
+  EXPECT_NE(logs.find("platformModule __HostTripleAsSwitch calls "
+                      "__stride_test_host_triple as bool(int32_t), but the "
+                      "host function is int32_t(int32_t)"),
+            std::string::npos)
+      << logs;
+  EXPECT_NE(logs.find("host_function_mismatch.stride:5"), std::string::npos)
+      << logs;
+}
+
+// IR types written in a template must agree with the inputs and outputs,
+// which are what the call is made with
+TEST(HostFunctionTest, TemplateTypesMustMatchDeclaration) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment env;
+  EXPECT_FALSE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                              "template_types_mismatch.stride"));
+  const std::string logs = strd::Logger::getBufferedOutput();
+  EXPECT_NE(logs.find("template_types_mismatch.stride:4: platformModule "
+                      "__HostTripleAsSwitch: its processing returns i32, but "
+                      "the outputs declare i1"),
+            std::string::npos)
+      << logs;
+}
+
+// The JIT's own runtime functions are registered, so they are checked too
+TEST(HostFunctionTest, BuiltinsAreChecked) {
+  strd::StrideEnvironment env;
+  ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "StringsTest.stride"));
+  ASSERT_TRUE(env.compileInMemory());
+  EXPECT_TRUE(env.hostFunctions().count("__stride_jit_string_store"));
+  for (const auto &name : env.uncheckedHostFunctions()) {
+    EXPECT_NE(name.rfind("__stride_jit_", 0), 0u) << name;
+  }
 }
 
 TEST(MultiDomainTest, CrossDomainSignalReadSharedMemory) {

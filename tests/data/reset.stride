@@ -15,7 +15,7 @@ _domainDefinition RootDomain {
 	domainFunctionCode: ''
 }
 
-trigger Reset {default: off  domain: RootDomain}
+trigger Reset { domain: RootDomain }
 
 [Count, 5] >> Equal() >> Reset;
 In + 2 >> In;

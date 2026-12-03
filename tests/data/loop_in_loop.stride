@@ -24,7 +24,7 @@ loop AddTwo {
         signal Input { type: Int domain: OutputPort.domain }
         signal Output { default: 0 type: Int domain: OutputPort.domain }
         switch Done { default: off domain: OutputPort.domain }
-        signal Step { default: 0 type: Int domain: OutputPort.domain reset: Reset }
+        signal Step { default: 0 type: Int domain: OutputPort.domain }
     ]
     terminateWhen: Done
     streams: [
@@ -38,7 +38,7 @@ loop TestLoop {
 	entities: [
 		signal Input[InputPort.size] { type: Int domain: OutputPort.domain }
 		signal Output {default: 0 type: Int domain: OutputPort.domain }
-		signal Index { default: 0 type: Int reset: Reset domain: OutputPort.domain }
+		signal Index { default: 0 type: Int domain: OutputPort.domain }
 		switch Done { default: off domain: OutputPort.domain }
         signal AddResult { type: Int domain: OutputPort.domain }
 	]

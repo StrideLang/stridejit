@@ -12,7 +12,7 @@ module Counter {
     entities: [
         signal Input { type: Int domain: OutputPort.domain }
         signal Output { type: Int domain: OutputPort.domain }
-        signal Count { default: 0 type: Int reset: Reset domain: OutputPort.domain }
+        signal Count { default: 0 type: Int domain: OutputPort.domain }
     ]
     streams: [
         Count + Input >> Count;

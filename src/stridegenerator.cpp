@@ -20,6 +20,7 @@
 // llvm
 #include "llvm/Config/llvm-config.h"
 #include "llvm/IR/Module.h"
+#include "llvm/Support/raw_ostream.h"
 // #include "llvm/ExecutionEngine/Orc/ThreadSafeModule.h"
 
 using namespace strd;
@@ -367,6 +368,104 @@ parseExternalCallTemplate(const std::string &processing) {
     start = comma + 1;
   }
   return result;
+}
+
+// The IR types a template writes for its call, as in
+//   "%%outtokens:0%% = call i32 @fn(i32 %%intokens:0%%, double %%intokens:1%%)"
+// They don't decide anything (the call's type comes from the
+// platformModule's inputs and outputs), so they must agree with it, or they
+// document a C signature the call doesn't use. Returns a description of the
+// first disagreement, or "" when they agree or the template writes no types.
+std::string writtenCallTypeMismatch(const std::string &processing,
+                                    llvm::FunctionType *declared,
+                                    llvm::LLVMContext &ctx) {
+  size_t callPos = processing.find("call ");
+  size_t atPos = processing.find('@');
+  if (callPos == std::string::npos || atPos == std::string::npos ||
+      callPos > atPos) {
+    return {};
+  }
+  auto typeFromText = [&](const std::string &text) -> llvm::Type * {
+    if (text == "void") {
+      return llvm::Type::getVoidTy(ctx);
+    }
+    if (text == "float") {
+      return llvm::Type::getFloatTy(ctx);
+    }
+    if (text == "double") {
+      return llvm::Type::getDoubleTy(ctx);
+    }
+    if (text == "ptr") {
+      return llvm::PointerType::get(ctx, 0);
+    }
+    if (text.size() > 1 && text[0] == 'i' &&
+        text.find_first_not_of("0123456789", 1) == std::string::npos) {
+      return llvm::Type::getIntNTy(ctx, std::stoul(text.substr(1)));
+    }
+    return nullptr;
+  };
+  auto trim = [](std::string s) {
+    s.erase(0, s.find_first_not_of(" \t"));
+    size_t last = s.find_last_not_of(" \t\r\n");
+    s.erase(last == std::string::npos ? 0 : last + 1);
+    return s;
+  };
+  auto describe = [](llvm::Type *type) {
+    std::string text;
+    llvm::raw_string_ostream stream(text);
+    type->print(stream);
+    return stream.str();
+  };
+
+  std::string resultText = trim(processing.substr(callPos + 5, atPos - callPos - 5));
+  llvm::Type *result = typeFromText(resultText);
+  if (!result) {
+    return {};
+  }
+  llvm::Type *declaredResult = declared->getReturnType();
+  if (declaredResult->isStructTy()) {
+    return {}; // a String result goes through a pointer: not comparable
+  }
+  if (result != declaredResult) {
+    return "returns " + resultText + ", but the outputs declare " +
+           describe(declaredResult);
+  }
+
+  size_t open = processing.find('(', atPos);
+  size_t close = processing.find(')', atPos);
+  if (open == std::string::npos || close == std::string::npos || close < open) {
+    return {};
+  }
+  std::vector<std::string> params;
+  std::string list = processing.substr(open + 1, close - open - 1);
+  size_t start = 0;
+  while (!trim(list).empty()) {
+    size_t comma = list.find(',', start);
+    std::string item = trim(list.substr(
+        start, comma == std::string::npos ? std::string::npos : comma - start));
+    params.push_back(trim(item.substr(0, item.find_first_of(" \t"))));
+    if (comma == std::string::npos) {
+      break;
+    }
+    start = comma + 1;
+  }
+  unsigned declaredCount = declared->getNumParams();
+  if (params.size() != declaredCount) {
+    return "passes " + std::to_string(params.size()) +
+           " values, but the inputs declare " + std::to_string(declaredCount);
+  }
+  for (unsigned i = 0; i < declaredCount; ++i) {
+    llvm::Type *declaredParam = declared->getParamType(i);
+    llvm::Type *written = typeFromText(params[i]);
+    if (!written || declaredParam->isStructTy()) {
+      continue;
+    }
+    if (written != declaredParam) {
+      return "passes " + params[i] + " as value " + std::to_string(i + 1) +
+             ", but the inputs declare " + describe(declaredParam);
+    }
+  }
+  return {};
 }
 
 bool isReaction(const std::shared_ptr<DeclarationNode> &decl,
@@ -980,8 +1079,12 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
         }
       }
 
+      // The state machines of a domain the hardware runs (a PIO program)
+      // are encoded for that hardware below, not compiled for the CPU
       auto smContexts =
-          StateMachine::collectStateMachines(domainDecl, scope, tree);
+          PioEncoder::isPioDomain(domainDecl)
+              ? std::vector<StateMachine>{}
+              : StateMachine::collectStateMachines(domainDecl, scope, tree);
 
       for (auto &smCtx : smContexts) {
         StrideCompiler::StateMachineInfo smInfo;
@@ -3216,20 +3319,9 @@ void StrideGenerator::collectPropertyArgs(
                        return portIndex(a) < portIndex(b);
                      });
     // A property the call leaves out takes its port entity's default, so the
-    // call passes one value per property port (Select's whenOff defaults to
-    // its input). The default is a literal, or the module's main input.
+    // call passes one value per property port. A default is a literal or a
+    // constant (the schema allows nothing else).
     if (portsNode && funcDecl->getEntityType() != "platformModule") {
-      std::string mainInputEntity;
-      if (auto inPort = ASTQuery::getModuleMainInputPort(funcDecl)) {
-        mainInputEntity = ASTQuery::getNodeName(inPort->getPropertyValue("entity"));
-      }
-      ASTNode mainInput =
-          (typeTree && typeTree->instance)
-              ? typeTree->instance->getCompilerProperty("mainInput")
-              : nullptr;
-      if (!mainInput) {
-        mainInput = funcInstance->getCompilerProperty("mainInput");
-      }
       auto entities = funcDecl->getPropertyValue("entities");
       std::vector<std::shared_ptr<PropertyNode>> complete;
       size_t next = 0;
@@ -3259,13 +3351,6 @@ void StrideGenerator::collectPropertyArgs(
               entityName, {{funcDecl, entities->getChildren()}}, nullptr);
           if (entityDecl) {
             fallback = entityDecl->getPropertyValue("default");
-          }
-        }
-        if (fallback && fallback->getNodeType() == AST::Entity &&
-            ASTQuery::getNodeName(fallback) == mainInputEntity) {
-          fallback = mainInput;
-          if (auto inputFunc = std::dynamic_pointer_cast<FunctionNode>(fallback)) {
-            fallback = inputFunc->getCompilerProperty("intermediateOutput");
           }
         }
         if (!fallback) {
@@ -3808,7 +3893,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
       }
       // A framework variant (Select@Double) takes its values as inputs and
       // has no properties, so a call that passes properties
-      // (Select(condition: whenOn:)) means the module of the plain name
+      // (Select(whenOn: whenOff:)) means the module of the plain name
       if (funcDecl->getEntityType() == "platformModule") {
         bool passesProperties = false;
         for (const auto &prop : func->getProperties()) {
@@ -4424,6 +4509,21 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                            "declaration order; ignoring template operands."
                         << std::endl;
           }
+          if (externFunc->llvmFunctionType && !externFunc->isConstrainedList) {
+            auto mismatch = writtenCallTypeMismatch(
+                externFunc->name, externFunc->llvmFunctionType,
+                *state.TheContext);
+            if (!mismatch.empty()) {
+              LOG_ERROR() << funcDecl->getFilename() << ":"
+                          << funcDecl->getLine() << ": platformModule "
+                          << funcDecl->getName() << ": its processing "
+                          << mismatch << ". Correct the types in the "
+                          << "template, or write the call without them ("
+                          << "\"@" << fnName << " %%intokens:0%%\")."
+                          << std::endl;
+              ++state.compileErrors;
+            }
+          }
           if (!state.TheModule->getFunction(fnName)) {
             // Aggregates (e.g. String {ptr, i32}) cannot be passed by
             // value across the JIT/host-C++ boundary: MSVC passes 16-byte
@@ -4462,6 +4562,16 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
             auto *newFunc = llvm::Function::Create(
                 loweredFT, llvm::Function::ExternalLinkage,
                 fnName, *state.TheModule);
+            // A Switch crosses as a C bool: zero-extended, as C compilers
+            // pass and return bool, so the C side can rely on 0 or 1
+            for (unsigned p = 0; p < loweredFT->getNumParams(); ++p) {
+              if (loweredFT->getParamType(p)->isIntegerTy(1)) {
+                newFunc->addParamAttr(p, llvm::Attribute::ZExt);
+              }
+            }
+            if (loweredFT->getReturnType()->isIntegerTy(1)) {
+              newFunc->addRetAttr(llvm::Attribute::ZExt);
+            }
             if (stringOut) {
               newFunc->addFnAttr("stride.struct_out");
             }
@@ -5681,31 +5791,40 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     }
   }
 
-  auto hasResetDomainEntity = [&]() -> bool {
+  // A module entity in a domain named outright (not relative to a port, as
+  // `OutputPort.domain` is) belongs to that domain wherever the module is
+  // used, so the module only runs through the domains that call it.
+  // Returns that domain's name, or "".
+  auto fixedEntityDomain = [&]() -> std::string {
     if (!funcDecl) {
-      return false;
+      return {};
     }
-    if (auto entitiesList = funcDecl->getPropertyValue("entities")) {
-      for (const auto &eNode : entitiesList->getChildren()) {
-        if (!eNode || (eNode->getNodeType() != AST::Declaration &&
-                       eNode->getNodeType() != AST::ArrayDeclaration)) {
-          continue;
-        }
-        auto eDecl = std::static_pointer_cast<DeclarationNode>(eNode);
-        if (auto domProp = eDecl->getPropertyValue("domain")) {
-          if (domProp->getNodeType() != AST::None &&
-              ASTQuery::getNodeName(domProp) == "ResetDomain") {
-            return true;
-          }
-        }
+    auto entitiesList = funcDecl->getPropertyValue("entities");
+    if (!entitiesList) {
+      return {};
+    }
+    for (const auto &eNode : entitiesList->getChildren()) {
+      if (!eNode || (eNode->getNodeType() != AST::Declaration &&
+                     eNode->getNodeType() != AST::ArrayDeclaration)) {
+        continue;
+      }
+      auto eDecl = std::static_pointer_cast<DeclarationNode>(eNode);
+      auto domProp = eDecl->getPropertyValue("domain");
+      if (!domProp || domProp->getNodeType() != AST::Entity) {
+        continue;
+      }
+      std::string domName = ASTQuery::getNodeName(domProp);
+      if (ASTQuery::findDomainDeclaration(domName, tree)) {
+        return domName;
       }
     }
-    return domainExprs.count("ResetDomain") > 0;
+    return {};
   };
-  if (hasResetDomainEntity()) {
-    state.modulesWithResetDomainPorts.insert(funcName);
+  std::string fixedDomain = fixedEntityDomain();
+  if (!fixedDomain.empty()) {
+    state.modulesWithFixedDomainEntities[funcName] = fixedDomain;
     if (funcDecl && !funcDecl->getName().empty()) {
-      state.modulesWithResetDomainPorts.insert(funcDecl->getName());
+      state.modulesWithFixedDomainEntities[funcDecl->getName()] = fixedDomain;
     }
   }
 

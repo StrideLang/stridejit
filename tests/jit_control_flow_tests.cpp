@@ -458,9 +458,9 @@ TEST(JITControlFlowTest, TimerConfigurationFilledWhileCompiling) {
   EXPECT_NEAR(rateValue->getValueAPF().convertToDouble(), 1000.0, 1e-9);
 }
 
-// Select's whenOff defaults to its input: In >> Select(condition: Pick
-// whenOn: 7) gives 7 when Pick is on and In when it is off
-TEST(JITControlFlowTest, SelectWhenOffDefaultsToInput) {
+// Select's main input is its condition: Pick >> Select(whenOn: 7 whenOff: In)
+// gives 7 when Pick is on and In when it is off
+TEST(JITControlFlowTest, SelectPicksWithItsCondition) {
   strd::Logger::startBuffering();
   strd::StrideEnvironment strenv;
   const bool generated =

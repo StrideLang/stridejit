@@ -31,6 +31,7 @@
 
 #include "stride/parser/ast.h"
 #include "stride/stridegen/componentregistry.hpp"
+#include "stride/stridejit/hostfunction.hpp"
 #include "stride/stridejit/statelayout.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/cachemanager.h"
@@ -253,8 +254,10 @@ public:
   bool isStrict() const { return mStrideEnv.strict; }
   // Validate: after resolving, run CodeValidator over the program and fail
   // on its errors (domain resources, rates, sizes, unknown properties...).
-  // Off by default; stride compile/build turn it
-  // on.
+  // On by default, for the JIT as for stride compile/build: the code
+  // generators compile past some of these (a missing reset trigger is
+  // dropped), so an unvalidated program can build and not do what it says.
+  // Only stride's --no-validate turns it off.
   void setValidate(bool validate) { m_validate = validate; }
   bool isValidating() const { return m_validate; }
   unsigned getCacheLine() const {
@@ -446,7 +449,28 @@ public:
 
   // JIT
   void initializeJIT();
+  // Fails, before linking, when a registered host function's C++ type
+  // differs from what the program declares for it (hostfunction.hpp).
   bool compileInMemory();
+
+  // A C function the program's platformModules call, with the C++ type it
+  // was compiled with: compileInMemory checks the program's declaration of
+  // it against that type, and binds the symbol (it need not be exported
+  // from the executable).
+  template <typename R, typename... A>
+  void registerHostFunction(const std::string &name, R (*fn)(A...)) {
+    m_hostFunctions[name] = {reinterpret_cast<void *>(fn),
+                             HostFunctionSignature::of(fn)};
+  }
+  const std::map<std::string, HostFunction> &hostFunctions() const {
+    return m_hostFunctions;
+  }
+  // The external functions the last compileInMemory called that were not
+  // registered (found in the process or a component library), so their
+  // types were not checked.
+  const std::vector<std::string> &uncheckedHostFunctions() const {
+    return m_uncheckedHostFunctions;
+  }
   bool compileObjectToDisk(std::string path);
 
   // Ahead-Of-Time (AOT) Object & C Header Emission
@@ -545,7 +569,7 @@ private:
   std::vector<std::string> m_includePaths;
   std::vector<ASTNode> m_trees;
   bool m_optimizeCode{true};
-  bool m_validate{false};
+  bool m_validate{true};
   bool m_moduleOptimized{false};
   bool m_cacheObjectCode{true};
   bool m_cacheBitcode{true};
@@ -567,6 +591,14 @@ private:
   ComponentDiscoveryOptions m_componentOpts;
   std::vector<ComponentManifest> m_activeComponents;
   std::map<std::string, std::vector<std::string>> m_componentSymbols;
+
+  // C functions callable from JIT'd code, by symbol
+  std::map<std::string, HostFunction> m_hostFunctions;
+  std::vector<std::string> m_uncheckedHostFunctions;
+  void registerBuiltinHostFunctions();
+  // Compares the module's external declarations with m_hostFunctions and
+  // reports each mismatch; fills m_uncheckedHostFunctions
+  bool checkHostFunctions(const llvm::Module &module);
 };
 
 template <typename T> T *StrideEnvironment::getGlobal(std::string varName) {

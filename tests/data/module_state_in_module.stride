@@ -13,7 +13,7 @@ module InnerAccumulator {
     entities: [
         signal Input { type: Int domain: OutputPort.domain }
         signal Output { type: Int domain: OutputPort.domain }
-        signal Acc { default: 10 type: Int reset: Reset domain: OutputPort.domain }
+        signal Acc { default: 10 type: Int domain: OutputPort.domain }
     ]
     streams: [
         Acc + Input >> Acc;

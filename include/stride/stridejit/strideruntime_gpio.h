@@ -18,14 +18,15 @@ extern "C" {
 
 // level ? set : clear, as the GPIO modules write it. rmw: read-modify-write
 // of the register at `set`; otherwise a store of the mask at the address.
-STRIDE_EXPORT void __stride_jit_gpio_write(uint8_t level, uint32_t set,
+// A Switch is a C bool (the JIT passes it zero-extended, as C does).
+STRIDE_EXPORT void __stride_jit_gpio_write(bool level, uint32_t set,
                                            uint32_t clear, uint32_t setMask,
-                                           uint32_t clearMask, uint8_t rmw);
+                                           uint32_t clearMask, bool rmw);
 // (register & mask) != 0
-STRIDE_EXPORT uint8_t __stride_jit_gpio_read(uint32_t address, uint32_t mask);
+STRIDE_EXPORT bool __stride_jit_gpio_read(uint32_t address, uint32_t mask);
 // rmw: register = (register & ~clearMask) | setBits; otherwise a store.
 STRIDE_EXPORT void __stride_jit_gpio_modify(uint32_t address, uint32_t clearMask,
-                                            uint32_t setBits, uint8_t rmw);
+                                            uint32_t setBits, bool rmw);
 
 // Test access to the simulated registers.
 STRIDE_EXPORT uint32_t __stride_jit_gpio_peek(uint32_t address);

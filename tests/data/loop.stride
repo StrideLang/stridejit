@@ -59,7 +59,7 @@ loop Add {
 	entities: [
 		signal Input[InputPort.size] { type: Int }
 		signal Output {default: 0 type: Int }
-		signal Index { default: 0 type: Int reset: Reset }
+		signal Index { default: 0 type: Int }
 		switch Done { default: off }
 		# trigger Reset {}
 	]
