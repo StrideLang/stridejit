@@ -33,6 +33,12 @@ typedef uint8_t stride_status_t;
 /* The resource cannot be used right now: a full transmit buffer, a
  * peripheral that is not ready. */
 #define STRIDE_STATUS_UNAVAILABLE ((stride_status_t)8)
+/* The operation did not finish in time: a stuck bus, clock stretching
+ * timeout, or unresponsive peripheral. */
+#define STRIDE_STATUS_TIMEOUT ((stride_status_t)16)
+/* A hardware communication error: an I2C NACK, lost arbitration, framing or
+ * CRC error. */
+#define STRIDE_STATUS_IO_ERROR ((stride_status_t)32)
 /* Set by a platform runtime for a failure of its own. */
 #define STRIDE_STATUS_PLATFORM ((stride_status_t)128)
 

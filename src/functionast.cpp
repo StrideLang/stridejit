@@ -3495,6 +3495,226 @@ LLVMCommandAST::codegen(StrideCompiler &state) {
       } else {
         outval = llvm::ConstantInt::get(i32Ty, 0, false);
       }
+    } else if (instr.rfind("mmio ", 0) == 0) {
+      // Pure Stride/LLVM peripheral driver primitives:
+      //   "llvm::mmio modify iN <addr>, <clearMask>, <setBits>"
+      //   "<out> = llvm::mmio wait iN <addr>, <mask>, <expected>, <errorMask>, <timeoutCycles>"
+      //   "llvm::mmio delay <cycles>"
+      auto trim = [](std::string s) {
+        s.erase(0, s.find_first_not_of(" \t"));
+        size_t last = s.find_last_not_of(" \t\r\n");
+        s.erase(last == std::string::npos ? 0 : last + 1);
+        return s;
+      };
+      auto splitCommas = [&](const std::string &s) {
+        std::vector<std::string> parts;
+        size_t pos = 0;
+        while (pos <= s.size()) {
+          size_t comma = s.find(',', pos);
+          parts.push_back(trim(comma == std::string::npos
+                                   ? s.substr(pos)
+                                   : s.substr(pos, comma - pos)));
+          if (comma == std::string::npos) {
+            break;
+          }
+          pos = comma + 1;
+        }
+        return parts;
+      };
+      auto toPtr = [&](llvm::Value *addr) -> llvm::Value * {
+        if (addr->getType()->isPointerTy()) {
+          return addr;
+        }
+        llvm::Type *intPtrTy =
+            state.TheModule->getDataLayout().getIntPtrType(*state.TheContext);
+        if (addr->getType()->isFloatingPointTy()) {
+          addr = state.Builder->CreateFPToUI(addr, intPtrTy);
+        } else {
+          addr = state.Builder->CreateZExtOrTrunc(addr, intPtrTy);
+        }
+        return state.Builder->CreateIntToPtr(
+            addr, llvm::PointerType::get(*state.TheContext, 0), "mmio_ptr");
+      };
+      auto toInt = [&](llvm::Value *v, llvm::Type *ty) -> llvm::Value * {
+        if (v->getType()->isFloatingPointTy()) {
+          return state.Builder->CreateFPToUI(v, ty);
+        }
+        return state.Builder->CreateZExtOrTrunc(v, ty);
+      };
+      auto parseOperand = [&](const std::string &text,
+                              llvm::Type *ty) -> llvm::Value * {
+        std::string op = trim(text);
+        if (auto *v = resolveOperand(op)) {
+          return toInt(v, ty);
+        }
+        try {
+          size_t used = 0;
+          long long literal = std::stoll(op, &used, 0);
+          if (used == op.size()) {
+            return llvm::ConstantInt::get(ty, literal, true);
+          }
+        } catch (...) {
+        }
+        return nullptr;
+      };
+
+      std::string rest = trim(instr.substr(5));
+      size_t opEnd = rest.find_first_of(" \t");
+      std::string subOp = opEnd == std::string::npos ? rest : rest.substr(0, opEnd);
+      std::string argsStr = opEnd == std::string::npos ? "" : trim(rest.substr(opEnd));
+      auto &B = *state.Builder;
+      auto &Ctx = *state.TheContext;
+
+      if (subOp == "delay") {
+        llvm::Type *i32Ty = llvm::Type::getInt32Ty(Ctx);
+        llvm::Value *cycles = parseOperand(argsStr, i32Ty);
+        if (!cycles) {
+          LOG_ERROR() << "ERROR: llvm::mmio delay needs a cycle count: " << instr
+                      << std::endl;
+          return {nullptr, std::nullopt};
+        }
+        llvm::Function *fn = B.GetInsertBlock()->getParent();
+        llvm::BasicBlock *preBB = B.GetInsertBlock();
+        llvm::BasicBlock *loopBB = llvm::BasicBlock::Create(Ctx, "mmio.delay", fn);
+        llvm::BasicBlock *doneBB = llvm::BasicBlock::Create(Ctx, "mmio.delay.done", fn);
+        llvm::Value *hasAny = B.CreateICmpUGT(cycles, llvm::ConstantInt::get(i32Ty, 0));
+        B.CreateCondBr(hasAny, loopBB, doneBB);
+
+        B.SetInsertPoint(loopBB);
+        llvm::PHINode *rem = B.CreatePHI(i32Ty, 2, "rem");
+        rem->addIncoming(cycles, preBB);
+        auto *asmTy = llvm::FunctionType::get(llvm::Type::getVoidTy(Ctx), false);
+        auto *barrier = llvm::InlineAsm::get(asmTy, "", "~{memory}", true);
+        B.CreateCall(asmTy, barrier);
+        llvm::Value *next = B.CreateSub(rem, llvm::ConstantInt::get(i32Ty, 1));
+        rem->addIncoming(next, loopBB);
+        llvm::Value *cont = B.CreateICmpNE(next, llvm::ConstantInt::get(i32Ty, 0));
+        B.CreateCondBr(cont, loopBB, doneBB);
+
+        B.SetInsertPoint(doneBB);
+        outval = llvm::ConstantInt::get(i32Ty, 0);
+      } else if (subOp == "modify" || subOp == "wait") {
+        size_t tyEnd = argsStr.find_first_of(" \t");
+        std::string tyStr = tyEnd == std::string::npos ? "" : argsStr.substr(0, tyEnd);
+        unsigned bits = 0;
+        if (tyStr.size() > 1 && tyStr[0] == 'i') {
+          try {
+            bits = static_cast<unsigned>(std::stoul(tyStr.substr(1)));
+          } catch (...) {
+            bits = 0;
+          }
+        }
+        if (bits != 8 && bits != 16 && bits != 32 && bits != 64) {
+          LOG_ERROR() << "ERROR: llvm::mmio " << subOp
+                      << " needs width i8/i16/i32/i64: " << instr << std::endl;
+          return {nullptr, std::nullopt};
+        }
+        llvm::Type *accTy = llvm::Type::getIntNTy(Ctx, bits);
+        auto parts = splitCommas(trim(argsStr.substr(tyEnd)));
+        if (subOp == "modify") {
+          if (parts.size() != 3) {
+            LOG_ERROR() << "ERROR: llvm::mmio modify expects 3 operands: " << instr
+                        << std::endl;
+            return {nullptr, std::nullopt};
+          }
+          llvm::Value *addr = parseOperand(parts[0], accTy);
+          llvm::Value *clearMask = parseOperand(parts[1], accTy);
+          llvm::Value *setBits = parseOperand(parts[2], accTy);
+          if (!addr || !clearMask || !setBits) {
+            LOG_ERROR() << "ERROR: invalid operand in llvm::mmio modify: " << instr
+                        << std::endl;
+            return {nullptr, std::nullopt};
+          }
+          llvm::Value *ptr = toPtr(addr);
+          llvm::Value *cur = B.CreateLoad(accTy, ptr, true, "mmio_cur");
+          llvm::Value *next = B.CreateOr(B.CreateAnd(cur, B.CreateNot(clearMask)), setBits);
+          outval = B.CreateStore(next, ptr, true);
+        } else {
+          if (parts.size() != 5) {
+            LOG_ERROR() << "ERROR: llvm::mmio wait expects 5 operands: " << instr
+                        << std::endl;
+            return {nullptr, std::nullopt};
+          }
+          llvm::Type *i32Ty = llvm::Type::getInt32Ty(Ctx);
+          llvm::Type *i8Ty = llvm::Type::getInt8Ty(Ctx);
+          llvm::Value *addr = parseOperand(parts[0], accTy);
+          llvm::Value *mask = parseOperand(parts[1], accTy);
+          llvm::Value *expected = parseOperand(parts[2], accTy);
+          llvm::Value *errMask = parseOperand(parts[3], accTy);
+          llvm::Value *timeout = parseOperand(parts[4], i32Ty);
+          if (!addr || !mask || !expected || !errMask || !timeout) {
+            LOG_ERROR() << "ERROR: invalid operand in llvm::mmio wait: " << instr
+                        << std::endl;
+            return {nullptr, std::nullopt};
+          }
+          llvm::Value *ptr = toPtr(addr);
+          llvm::Function *fn = B.GetInsertBlock()->getParent();
+          llvm::BasicBlock *preBB = B.GetInsertBlock();
+          llvm::BasicBlock *loopBB = llvm::BasicBlock::Create(Ctx, "mmio.wait", fn);
+          llvm::BasicBlock *checkErrBB = llvm::BasicBlock::Create(Ctx, "mmio.wait.err", fn);
+          llvm::BasicBlock *stepBB = llvm::BasicBlock::Create(Ctx, "mmio.wait.step", fn);
+          llvm::BasicBlock *doneBB = llvm::BasicBlock::Create(Ctx, "mmio.wait.done", fn);
+          B.CreateBr(loopBB);
+
+          B.SetInsertPoint(loopBB);
+          llvm::PHINode *rem = B.CreatePHI(i32Ty, 2, "rem");
+          rem->addIncoming(timeout, preBB);
+          llvm::Value *val = B.CreateLoad(accTy, ptr, true, "mmio_val");
+          llvm::Value *matched = B.CreateICmpEQ(B.CreateAnd(val, mask), expected);
+          B.CreateCondBr(matched, doneBB, checkErrBB);
+
+          B.SetInsertPoint(checkErrBB);
+          llvm::Value *hasErr = B.CreateICmpNE(B.CreateAnd(val, errMask),
+                                               llvm::ConstantInt::get(accTy, 0));
+          B.CreateCondBr(hasErr, doneBB, stepBB);
+
+          B.SetInsertPoint(stepBB);
+          llvm::Value *timedOut = B.CreateICmpEQ(rem, llvm::ConstantInt::get(i32Ty, 0));
+          llvm::Value *nextRem = B.CreateSub(rem, llvm::ConstantInt::get(i32Ty, 1));
+          rem->addIncoming(nextRem, stepBB);
+          B.CreateCondBr(timedOut, doneBB, loopBB);
+
+          B.SetInsertPoint(doneBB);
+          llvm::PHINode *status = B.CreatePHI(i8Ty, 3, "wait_status");
+          status->addIncoming(llvm::ConstantInt::get(i8Ty, 0), loopBB);      // OK
+          status->addIncoming(llvm::ConstantInt::get(i8Ty, 32), checkErrBB); // IoError
+          status->addIncoming(llvm::ConstantInt::get(i8Ty, 16), stepBB);     // Timeout
+          state.recordStatus(status);
+          outval = B.CreateICmpEQ(status, llvm::ConstantInt::get(i8Ty, 0), "wait_ok");
+          outtype = llvm::Type::getInt1Ty(Ctx);
+        }
+      } else {
+        LOG_ERROR() << "ERROR: unknown llvm::mmio sub-op: " << instr << std::endl;
+        return {nullptr, std::nullopt};
+      }
+    } else if (instr.rfind("status set ", 0) == 0) {
+      llvm::Type *i8Ty = llvm::Type::getInt8Ty(*state.TheContext);
+      std::string op = instr.substr(11);
+      op.erase(0, op.find_first_not_of(" \t"));
+      size_t last = op.find_last_not_of(" \t\r\n");
+      if (last != std::string::npos) {
+        op.erase(last + 1);
+      }
+      llvm::Value *code = resolveOperand(op);
+      if (code) {
+        code = state.Builder->CreateZExtOrTrunc(code, i8Ty);
+      } else {
+        try {
+          size_t used = 0;
+          long long lit = std::stoll(op, &used, 0);
+          if (used == op.size()) {
+            code = llvm::ConstantInt::get(i8Ty, lit, false);
+          }
+        } catch (...) {
+        }
+      }
+      if (!code) {
+        LOG_ERROR() << "ERROR: llvm::status set needs an integer code: " << instr
+                    << std::endl;
+        return {nullptr, std::nullopt};
+      }
+      state.recordStatus(code);
+      outval = code;
     } else if (instr.rfind("load volatile ", 0) == 0 ||
                instr.rfind("store volatile ", 0) == 0) {
       // Memory-mapped register access, for GPIO and other peripherals:
