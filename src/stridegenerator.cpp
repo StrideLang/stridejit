@@ -6124,6 +6124,8 @@ void StrideGenerator::generatePlatformFunctionSignature(
     llvm::Type *elemType = nullptr;
     std::vector<llvm::Type *> prefixTypes;
     std::vector<llvm::Type *> variadicTypes;
+    std::vector<DataTypes::Info> inputTypes;
+    std::optional<DataTypes::Info> externOutputType;
     int minItems = 0;
     int maxItems = -1;
 
@@ -6200,6 +6202,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
         if (state.typesMap.find(inputType) != state.typesMap.end()) {
           parameters.push_back(state.typesMap[inputType]);
           prefixTypes.push_back(state.typesMap[inputType]);
+          inputTypes.push_back(state.getDataTypeInfo(inputType));
         } else {
           LOG_ERROR() << "Input Type not mapped: " << inputType << std::endl;
         }
@@ -6213,6 +6216,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
             std::static_pointer_cast<EntityNode>(outputBlock)->getName();
         if (state.typesMap.find(outputType) != state.typesMap.end()) {
           retType = state.typesMap[outputType];
+          externOutputType = state.getDataTypeInfo(outputType);
         } else {
           LOG_ERROR() << " Output Type not mapped: " << outputType << std::endl;
         }
@@ -6250,6 +6254,8 @@ void StrideGenerator::generatePlatformFunctionSignature(
     extFunc.variadicTypes = std::move(variadicTypes);
     extFunc.minItems = minItems;
     extFunc.maxItems = maxItems;
+    extFunc.inputTypes = std::move(inputTypes);
+    extFunc.outputType = externOutputType;
     if (auto resultSize = decl->getPropertyValue("resultSize")) {
       if (resultSize->getNodeType() == AST::String) {
         extFunc.resultSize =
@@ -6262,6 +6268,53 @@ void StrideGenerator::generatePlatformFunctionSignature(
           std::static_pointer_cast<ValueNode>(status)->getSwitchValue();
     }
 
+    // Its C prototype, for the target's C runtime to be compiled against
+    // (StrideEnvironment::platformPrototypes)
+    if (auto call = parseExternalCallTemplate(name);
+        call && !isConstrainedList && !extFunc.hasStatus &&
+        extFunc.resultSize.empty()) {
+      auto cType = [](const DataTypes::Info &info) -> std::string {
+        switch (info.kind) {
+        // The compiler's own names for the exact types (__UINT32_TYPE__ is
+        // what uint32_t is), so the header includes no system header:
+        // included first, one would set the C library's feature macros
+        // before the runtime's own
+        case DataTypes::Kind::Integer:
+          return std::string(info.isSigned ? "__INT" : "__UINT") +
+                 std::to_string(info.bits) + "_TYPE__";
+        case DataTypes::Kind::Float:
+          return info.bits == 32 ? "float" : "double";
+        case DataTypes::Kind::Switch:
+          return "STRIDE_C_BOOL";
+        default:
+          return {};
+        }
+      };
+      std::string result = extFunc.outputType ? cType(*extFunc.outputType)
+                                              : std::string("void");
+      std::string params;
+      bool known = !result.empty();
+      for (const auto &info : extFunc.inputTypes) {
+        std::string param = cType(info);
+        known = known && !param.empty();
+        params += (params.empty() ? "" : ", ") + param;
+      }
+      if (known) {
+        std::string prototype = result + " " + call->symbol + "(" +
+                                (params.empty() ? "void" : params) + ");";
+        auto &known = state.cPrototypes[call->symbol];
+        if (std::find(known.begin(), known.end(), prototype) == known.end()) {
+          if (!known.empty()) {
+            LOG_WARNING() << decl->getFilename() << ":" << decl->getLine()
+                          << ": platformModule " << decl->getName()
+                          << " declares " << prototype
+                          << " but another declares " << known.front()
+                          << std::endl;
+          }
+          known.push_back(prototype);
+        }
+      }
+    }
     auto &funcList = state.functionMap[decl->getName()];
     for (const auto &existing : funcList) {
       if (existing.name == name && existing.llvmFunctionType == FT) {

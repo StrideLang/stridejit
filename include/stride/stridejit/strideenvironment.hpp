@@ -483,6 +483,12 @@ public:
 
   bool emitCHeader(const std::string &outputPath,
                    const std::string &domainName = "") const;
+  // The C prototypes of the platform functions the program calls, as a
+  // header fragment, after generateIr. A target's C runtime is compiled with
+  // it, so a C function whose signature differs from the platformModule's
+  // declaration is a compile error ("conflicting types"). Functions with a
+  // String, status or list argument are left out.
+  std::string platformPrototypes() const;
   std::string generateCHeaderString(const std::string &domainName = "") const;
 
   StrideCompiler mStrideEnv;

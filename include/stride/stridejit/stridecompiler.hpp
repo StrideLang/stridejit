@@ -108,6 +108,10 @@ struct ExternalFunction {
   // status: on. The function reports a stride_status_t: returned when its
   // result goes through the out pointer, else through a trailing pointer.
   bool hasStatus{false};
+  // The declared data types of the inputs and the output (none for void),
+  // from which its C prototype is written
+  std::vector<DataTypes::Info> inputTypes;
+  std::optional<DataTypes::Info> outputType;
 };
 
 struct DomainArg {
@@ -494,6 +498,12 @@ public:
   // Modules with an entity in a domain named outright (not port-relative),
   // by function name, with that domain: only callable through a domain
   std::map<std::string, std::string> modulesWithFixedDomainEntities;
+  // The C prototype of each platform function symbol, from its
+  // platformModule's declared types ("bool __f(uint32_t);"), for the
+  // target's C runtime to be compiled against. Only plain calls: no String,
+  // status or list. Each distinct one: when two platformModules disagree
+  // about a symbol, both are written and the C compiler rejects them.
+  std::map<std::string, std::vector<std::string>> cPrototypes;
   llvm::Value *currentFunctionStatePtr{nullptr};
   const StateStructInfo *currentFunctionStateInfo{nullptr};
   ASTNode m_tree{nullptr};

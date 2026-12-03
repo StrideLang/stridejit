@@ -847,6 +847,23 @@ TEST(HostFunctionTest, TemplateTypesMustMatchDeclaration) {
       << logs;
 }
 
+// The C prototypes of the platform functions a program calls, for a
+// target's C runtime to be compiled against: exact types under the
+// compiler's own names (no system header), a Switch as a C bool
+TEST(HostFunctionTest, PlatformPrototypes) {
+  strd::StrideEnvironment env;
+  ASSERT_TRUE(
+      env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "host_function_match.stride"));
+  const std::string header = env.platformPrototypes();
+  EXPECT_NE(header.find("__INT32_TYPE__ "
+                        "__stride_test_host_triple(__INT32_TYPE__);"),
+            std::string::npos)
+      << header;
+  EXPECT_EQ(header.find("#include"), std::string::npos) << header;
+  EXPECT_NE(header.find("#define STRIDE_C_BOOL _Bool"), std::string::npos)
+      << header;
+}
+
 // The JIT's own runtime functions are registered, so they are checked too
 TEST(HostFunctionTest, BuiltinsAreChecked) {
   strd::StrideEnvironment env;
