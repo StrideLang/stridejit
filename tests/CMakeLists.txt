@@ -38,6 +38,7 @@ if (STRIDEJIT_BUILD_TESTS)
       jit_function_tests.cpp
       jit_multirate_tests.cpp
       jit_nested_function_tests.cpp
+      jit_sequencer_tests.cpp
       jit_statemachine_tests.cpp
       jit_stream_tests.cpp
       jit_string_tests.cpp
