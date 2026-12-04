@@ -26,7 +26,7 @@ module Gain {
 }
 
 _domainDefinition GainDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: []
     domainIncludes: []

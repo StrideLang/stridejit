@@ -3,7 +3,7 @@
 # "ReactionPipelineDomain".
 
 _domainDefinition ReactionPipelineDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal InVal { domain: ReactionPipelineDomain type: Real }
@@ -16,7 +16,7 @@ _domainDefinition ReactionPipelineDomain {
 InVal + 1.0 >> OutVal;
 
 _domainDefinition PipelineDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal PipeIn { domain: PipelineDomain type: Real }

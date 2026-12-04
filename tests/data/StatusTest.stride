@@ -3,7 +3,7 @@
 # RootDomain.status, which stay until the program clears the word.
 
 _domainDefinition RootDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: [ ]
     domainIncludes: []

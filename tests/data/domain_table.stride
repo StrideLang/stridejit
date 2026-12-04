@@ -1,0 +1,35 @@
+# The domain table (stride_domain_table.h): TableTimer and TableLoop are run
+# by a host or driver, so they are listed. TableSub runs inside TableTimer's
+# process, so it is not.
+
+_domainDefinition TableTimer {
+    framework: _DesktopFramework
+    rate: 1000
+    execution: ExecutionThread
+    preSubdomains: [TableSub]
+    domainFunctionCode: ''
+}
+
+_domainDefinition TableSub {
+    framework: _DesktopFramework
+    parentDomain: TableTimer
+    rate: 1000
+    domainFunctionCode: ''
+}
+
+_domainDefinition TableLoop {
+    framework: _DesktopFramework
+    rate: 0
+    onStop: [
+        99 >> LoopCount;
+    ]
+    domainFunctionCode: ''
+}
+
+signal Ticks { type: Int default: 0 domain: TableTimer }
+signal SubTicks { type: Int default: 0 domain: TableSub }
+signal LoopCount { type: Int default: 5 domain: TableLoop }
+
+Ticks + 1 >> Ticks;
+SubTicks + 1 >> SubTicks;
+LoopCount + 2 >> LoopCount;

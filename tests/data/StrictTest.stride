@@ -2,7 +2,7 @@
 # size is known when compiling and is no larger than its destination.
 
 _domainDefinition RootDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: [ ]
     domainIncludes: []

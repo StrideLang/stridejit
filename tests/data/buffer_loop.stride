@@ -2,7 +2,7 @@
 # or through a reaction triggered by Buf.ready. InputPort.size is the
 # frame size (4), not the capacity (8).
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

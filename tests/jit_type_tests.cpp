@@ -288,13 +288,13 @@ TEST(JITTypeTest, AvrObjectAndStateBuffer) {
 TEST(JITTypeTest, SleepSubdomainTicks) {
   const std::string code = R"(
 _domainDefinition MainDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition WorkerDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: MainDomain
     rate: 100
     domainFunctionCode: ''
@@ -349,7 +349,7 @@ WorkCount + 1 >> WorkCount;
 TEST(JITTypeTest, VolatileRegisterLoadStore) {
   const std::string code = R"(
 _domainDefinition MainDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }

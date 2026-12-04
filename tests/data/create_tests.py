@@ -2,7 +2,7 @@ import pathlib
 
 files = {
     'module_in_loop.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []
@@ -47,7 +47,7 @@ List >> TestLoop() >> Out;
 ''',
 
     'reaction_in_loop.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []
@@ -92,7 +92,7 @@ List >> TestLoop() >> Out;
 ''',
 
     'loop_in_loop.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []
@@ -147,7 +147,7 @@ List >> TestLoop() >> Out;
 ''',
 
     'module_in_reaction.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []
@@ -174,7 +174,7 @@ In >> TestReaction() >> Out;
 ''',
 
     'reaction_in_reaction.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []
@@ -201,7 +201,7 @@ In >> TestReaction() >> Out;
 ''',
 
     'loop_in_reaction.stride': '''_domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []

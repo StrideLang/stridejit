@@ -1,7 +1,7 @@
 import Testing as Testing
 
 _domainDefinition Passthru {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal In { domain: Passthru type: Real }

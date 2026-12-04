@@ -2,7 +2,7 @@
 # declaration is commented out). The code generator drops the reset;
 # validation reports it.
 _domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	# requiresResources: [_RootContext]
 	# providesResources: [_DomainFunction]
 	rate: -1 # -1 is 'one-shot/final' domain

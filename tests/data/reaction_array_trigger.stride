@@ -1,7 +1,7 @@
 # A reaction triggered by one element of a switch array: Flags[1] and
 # Flags[Index] fire on that element, not on Flags[0].
 _domainDefinition RootDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: [ ]
     domainIncludes: []

@@ -1,7 +1,7 @@
 import Dsp::Generators as Generators
 
 _domainDefinition RootDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [ ]
     outputs: [

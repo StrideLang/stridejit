@@ -207,6 +207,8 @@ public:
   // AVR) inside a cooperative domain need an SREG save + cli + restore guard.
   std::set<std::string> isrSharedVariables;
   std::set<std::string> interruptDomains;
+  // Subdomains their parent's process calls (pre/post, rate-divided)
+  std::set<std::string> parentTickedDomains;
   bool isCurrentDomainInterrupt{false};
   bool isAvrTarget() const;
   bool isIsrSharedVariable(const std::string &name) const {

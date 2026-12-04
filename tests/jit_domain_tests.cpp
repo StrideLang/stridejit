@@ -467,7 +467,7 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
   {
     std::ofstream f(tmpFile);
     f << "_domainDefinition ResetTestDom {\n"
-      << "    framework: _JitFramework\n"
+      << "    framework: _DesktopFramework\n"
       << "    rate: 100\n"
       << "    substitutions: []\n"
       << "    domainIncludes: []\n"
@@ -476,7 +476,7 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
       << "    domainFunctionCode: ''\n"
       << "}\n"
       << "_domainDefinition ResetDomain {\n"
-      << "    framework: _JitFramework\n"
+      << "    framework: _DesktopFramework\n"
       << "    rate: none\n"
       << "    parentDomain: ResetTestDom\n"
       << "}\n"
@@ -519,6 +519,108 @@ TEST(JITDomainTest, RejectsDirectApiCallForResetDomainModule) {
 
   std::error_code ec;
   std::filesystem::remove(tmpFile, ec);
+}
+
+// The domain table lists the domains a host runs, and its functions run them
+// through the state block alone.
+TEST(JITDomainTest, DomainTable) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "domain_table.stride"));
+  ASSERT_TRUE(strenv.emitDomainTable());
+  ASSERT_TRUE(strenv.emitDomainTable()); // a second call does nothing
+
+  const std::string header = strenv.generateCHeaderString();
+  EXPECT_NE(header.find("#include \"stride_domain_table.h\""),
+            std::string::npos);
+  EXPECT_NE(header.find("extern const StrideDomainInfo stride_program_domains[];"),
+            std::string::npos);
+  EXPECT_EQ(header.find("__stride_dt_"), std::string::npos);
+
+  const std::string manifest = strenv.programManifest();
+  EXPECT_NE(manifest.find("\"name\": \"TableTimer\""), std::string::npos);
+  EXPECT_NE(manifest.find("\"name\": \"TableLoop\""), std::string::npos);
+  EXPECT_EQ(manifest.find("\"name\": \"TableSub\""), std::string::npos);
+
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 0;
+  const StrideDomainInfo *table = strenv.domainTable(&count);
+  ASSERT_NE(table, nullptr);
+
+  const StrideDomainInfo *timer = nullptr;
+  const StrideDomainInfo *loop = nullptr;
+  for (uint32_t i = 0; i < count; ++i) {
+    ASSERT_NE(table[i].name, nullptr);
+    const std::string name = table[i].name;
+    EXPECT_NE(name, "TableSub") << "a parent-ticked subdomain is not listed";
+    if (name == "TableTimer") {
+      timer = &table[i];
+    } else if (name == "TableLoop") {
+      loop = &table[i];
+    }
+  }
+  ASSERT_NE(timer, nullptr);
+  ASSERT_NE(loop, nullptr);
+
+  EXPECT_DOUBLE_EQ(timer->rate, 1000.0);
+  EXPECT_EQ(timer->execution, STRIDE_EXECUTION_THREAD);
+  EXPECT_EQ(timer->parent, nullptr);
+  EXPECT_EQ(timer->driver, nullptr);
+  EXPECT_EQ(timer->state_size, strenv.getStateAllocSize("TableTimer"));
+  EXPECT_DOUBLE_EQ(loop->rate, 0.0);
+  EXPECT_EQ(loop->execution, STRIDE_EXECUTION_COOPERATIVE);
+  ASSERT_NE(timer->init, nullptr);
+  ASSERT_NE(timer->process, nullptr);
+  ASSERT_NE(loop->init, nullptr);
+  ASSERT_NE(loop->process, nullptr);
+  EXPECT_EQ(timer->stop, nullptr);
+  EXPECT_EQ(header.find("TableLoop_stop"), std::string::npos)
+      << "a runtime reaches _stop through the table";
+
+  // Run both domains as a driver would: allocate, init, then tick
+  auto timerState = strenv.allocateSharedState("TableTimer");
+  auto loopState = strenv.allocateSharedState("TableLoop");
+  timer->init(timerState.get());
+  loop->init(loopState.get());
+  for (int i = 0; i < 3; ++i) {
+    timer->process(timerState.get());
+  }
+  loop->process(loopState.get());
+
+  // A domain with subdomains keeps its signals in globals the subdomains
+  // share, so TableTimer has no state block
+  EXPECT_EQ(timer->state_size, 0u);
+  auto *ticks = strenv.getGlobal<int32_t>("Ticks");
+  ASSERT_NE(ticks, nullptr);
+  EXPECT_EQ(*ticks, 3);
+  auto *subTicks = strenv.getGlobal<int32_t>("SubTicks");
+  ASSERT_NE(subTicks, nullptr);
+  EXPECT_EQ(*subTicks, 3) << "the subdomain runs inside its parent's process";
+  auto loopCount = strenv.getStateVar<int32_t>(loopState.get(), "LoopCount",
+                                               std::nullopt, "TableLoop");
+  ASSERT_TRUE(loopCount.has_value());
+  EXPECT_EQ(*loopCount, 7);
+
+  // onStop: TableLoop has one, TableTimer has none
+  ASSERT_NE(loop->stop, nullptr);
+  loop->stop(loopState.get());
+  loopCount = strenv.getStateVar<int32_t>(loopState.get(), "LoopCount",
+                                          std::nullopt, "TableLoop");
+  ASSERT_TRUE(loopCount.has_value());
+  EXPECT_EQ(*loopCount, 99);
+}
+
+// Without emitDomainTable, the program has no table.
+TEST(JITDomainTest, NoDomainTableByDefault) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "domain_table.stride"));
+  EXPECT_EQ(strenv.generateCHeaderString().find("stride_program_domains"),
+            std::string::npos);
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 99;
+  EXPECT_EQ(strenv.domainTable(&count), nullptr);
+  EXPECT_EQ(count, 0u);
 }
 
 } // namespace

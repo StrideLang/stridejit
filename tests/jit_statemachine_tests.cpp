@@ -618,7 +618,7 @@ TEST(JITStateMachineTest, TransitionTriggerOnRisingEdge) {
 TEST(JITStateMachineTest, TransitionTriggerMustBeASwitch) {
   const std::string header = R"(
 _domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1
     substitutions: [ ]
     domainIncludes: []

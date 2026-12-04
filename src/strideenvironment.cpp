@@ -4,7 +4,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <cctype>
+#include <cmath>
 #include <filesystem>
+#include <limits>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -449,7 +451,7 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
   auto systemNodes = ASTQuery::getSystemNodes(tree);
   if (systemNodes.size() == 0) {
     auto systemNode = std::make_shared<SystemNode>(
-        !m_systemOverride.empty() ? m_systemOverride : "JIT", 1, 0, __FILE__,
+        !m_systemOverride.empty() ? m_systemOverride : "Desktop", 1, 0, __FILE__,
         __LINE__);
     tree->addChild(systemNode);
     systemNodes.push_back(systemNode);
@@ -626,14 +628,14 @@ bool isLlvmCodegen(const std::shared_ptr<DeclarationNode> &decl) {
 
 std::vector<ASTNode> StrideEnvironment::hostPlatformMembers() const {
   return ASTFunctions::loadAllInDirectory(m_strideRoot +
-                                          "/frameworks/JIT/1.0/platformlib");
+                                          "/frameworks/Desktop/1.0/platformlib");
 }
 
 std::vector<ASTNode>
 StrideEnvironment::frameworkPlatformMembers(const ASTNode &tree) const {
   auto systems = tree ? ASTQuery::getSystemNodes(tree)
                       : std::vector<std::shared_ptr<SystemNode>>{};
-  if (systems.empty() || systems.front()->platformName() == "JIT") {
+  if (systems.empty() || systems.front()->platformName() == "Desktop") {
     return hostPlatformMembers();
   }
 
@@ -669,7 +671,7 @@ StrideEnvironment::frameworkPlatformMembers(const ASTNode &tree) const {
         m_strideRoot + "/frameworks/" + framework + "/" + version +
         "/platformlib");
     auto description = findFrameworkDescription(loaded);
-    if (!isLlvmCodegen(description) && framework != "JIT") {
+    if (!isLlvmCodegen(description) && framework != "Desktop") {
       break; // a C++ template framework: nothing usable for LLVM
     }
     std::set<std::string> declaredHere;
@@ -4364,6 +4366,393 @@ void StrideEnvironment::emitDomainStateBuffers() {
   }
 }
 
+namespace {
+std::string manifestJsonString(const std::string &text) {
+  std::string out = "\"";
+  for (char c : text) {
+    switch (c) {
+    case '"':
+      out += "\\\"";
+      break;
+    case '\\':
+      out += "\\\\";
+      break;
+    case '\n':
+      out += "\\n";
+      break;
+    default:
+      if (static_cast<unsigned char>(c) < 0x20) {
+        char escaped[8];
+        std::snprintf(escaped, sizeof(escaped), "\\u%04x", c);
+        out += escaped;
+      } else {
+        out += c;
+      }
+    }
+  }
+  return out + "\"";
+}
+
+std::string manifestNumber(double value) {
+  if (std::isnan(value)) {
+    return "null";
+  }
+  std::ostringstream ss;
+  ss.precision(17);
+  ss << value;
+  return ss.str();
+}
+
+// _DomainExecution's value of a domain's execution property (0 when absent)
+int domainExecutionValue(const std::shared_ptr<DeclarationNode> &decl) {
+  auto exec = decl ? decl->getPropertyValue("execution") : nullptr;
+  if (!exec || exec->getNodeType() == AST::None) {
+    return 0;
+  }
+  if (exec->getNodeType() == AST::Int) {
+    return static_cast<int>(
+        std::static_pointer_cast<ValueNode>(exec)->getIntValue());
+  }
+  std::string name;
+  if (auto origin = exec->getCompilerProperty("resolvedFrom")) {
+    if (origin->getNodeType() == AST::Declaration) {
+      name = std::static_pointer_cast<DeclarationNode>(origin)->getName();
+    }
+  }
+  if (name.empty()) {
+    name = ASTQuery::getNodeName(exec);
+  }
+  static const std::pair<const char *, int> kModes[] = {
+      {"ExecutionCooperative", 0}, {"ExecutionInterrupt", 1},
+      {"ExecutionThread", 2},      {"ExecutionInline", 3},
+      {"ExecutionHardware", 4}};
+  for (const auto &[modeName, value] : kModes) {
+    if (name.find(modeName) != std::string::npos) {
+      return value;
+    }
+  }
+  return 0;
+}
+
+// A domain's rate: -1 one-shot, 0 continuous, NaN none (asynchronous)
+double domainRateValue(const std::shared_ptr<DeclarationNode> &decl) {
+  auto rate = decl ? decl->getPropertyValue("rate") : nullptr;
+  if (!rate) {
+    return -1.0;
+  }
+  if (rate->getNodeType() == AST::Int || rate->getNodeType() == AST::Real) {
+    return std::static_pointer_cast<ValueNode>(rate)->toReal();
+  }
+  return std::numeric_limits<double>::quiet_NaN();
+}
+
+// A domain function a table entry can call: no arguments, or the state block
+bool tableCallable(const llvm::Function *fn) {
+  if (!fn) {
+    return true;
+  }
+  if (fn->arg_size() > 1) {
+    return false;
+  }
+  return fn->arg_size() == 0 || fn->getArg(0)->getType()->isPointerTy();
+}
+} // namespace
+
+std::vector<StrideEnvironment::ProgramDomain>
+StrideEnvironment::programDomains() const {
+  std::vector<ProgramDomain> result;
+  if (!mStrideEnv.TheModule) {
+    return result;
+  }
+  // The domain declarations, in program order
+  std::vector<std::shared_ptr<DeclarationNode>> decls;
+  std::set<std::string> seen;
+  auto collect = [&](const ASTNode &tree) {
+    if (!tree) {
+      return;
+    }
+    for (const auto &node : tree->getChildren()) {
+      if (node->getNodeType() != AST::Declaration) {
+        continue;
+      }
+      auto decl = std::static_pointer_cast<DeclarationNode>(node);
+      const std::string &type = decl->getEntityType();
+      if ((type == "_domainDefinition" || type == "domain" ||
+           type == "gameDefinition") &&
+          seen.insert(decl->getName()).second) {
+        decls.push_back(decl);
+      }
+    }
+  };
+  for (const auto &tree : m_trees) {
+    collect(tree);
+  }
+  collect(mStrideEnv.m_tree);
+
+  auto &module = *mStrideEnv.TheModule;
+  for (const auto &decl : decls) {
+    const std::string &name = decl->getName();
+    if (mStrideEnv.parentTickedDomains.count(name)) {
+      continue;
+    }
+    auto *process = module.getFunction(name + "_process");
+    if (!process || process->isDeclaration()) {
+      continue;
+    }
+    auto *init = module.getFunction(name + "_init");
+    auto *reset = module.getFunction(name + "_reset");
+    auto *stop = module.getFunction(name + "_stop");
+    auto *load = module.getFunction(name + "_load");
+    if (!tableCallable(process) || !tableCallable(init) ||
+        !tableCallable(reset) || !tableCallable(stop) ||
+        (load && load->arg_size() != 0)) {
+      continue; // takes external arguments: only its host can call it
+    }
+    ProgramDomain domain;
+    domain.name = name;
+    if (auto parent = decl->getPropertyValue("parentDomain");
+        parent && parent->getNodeType() != AST::None) {
+      domain.parent = ASTQuery::getNodeName(parent);
+    }
+    if (auto driver = decl->getPropertyValue("driver");
+        driver && driver->getNodeType() == AST::String) {
+      domain.driver =
+          std::static_pointer_cast<ValueNode>(driver)->getStringValue();
+    }
+    domain.rate = domainRateValue(decl);
+    domain.execution = domainExecutionValue(decl);
+    domain.stateSize = getStateAllocSize(name);
+    domain.stateAlign = domain.stateSize ? getStateAlignment(name) : 1;
+    domain.hasLoad = load && !load->isDeclaration();
+    domain.hasInit = init && !init->isDeclaration();
+    domain.hasReset = reset && !reset->isDeclaration();
+    domain.hasProcess = true;
+    domain.hasStop = stop && !stop->isDeclaration();
+    result.push_back(domain);
+  }
+  return result;
+}
+
+bool StrideEnvironment::emitDomainTable() {
+  if (!mStrideEnv.TheModule || !mStrideEnv.TheContext) {
+    return false;
+  }
+  auto &module = *mStrideEnv.TheModule;
+  if (module.getGlobalVariable("stride_program_domains")) {
+    return true;
+  }
+  auto &ctx = *mStrideEnv.TheContext;
+  auto *ptrTy = llvm::PointerType::get(ctx, 0);
+  auto *i32 = llvm::Type::getInt32Ty(ctx);
+  auto *f64 = llvm::Type::getDoubleTy(ctx);
+  auto *voidTy = llvm::Type::getVoidTy(ctx);
+  // StrideDomainInfo, field for field
+  auto *infoTy = llvm::StructType::create(
+      ctx,
+      {ptrTy, ptrTy, ptrTy, f64, i32, i32, i32, ptrTy, ptrTy, ptrTy, ptrTy,
+       ptrTy},
+      "StrideDomainInfo");
+  auto *nullPtr = llvm::ConstantPointerNull::get(ptrTy);
+
+  auto cString = [&](const std::string &text) -> llvm::Constant * {
+    if (text.empty()) {
+      return nullPtr;
+    }
+    auto *data = llvm::ConstantDataArray::getString(ctx, text, true);
+    auto *gv = new llvm::GlobalVariable(module, data->getType(), true,
+                                        llvm::GlobalValue::PrivateLinkage,
+                                        data, "__stride_dt_str");
+    gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
+    return llvm::ConstantExpr::getPointerCast(gv, ptrTy);
+  };
+  // void(void *state), calling the domain function with or without state
+  auto thunk = [&](const std::string &domain,
+                   const std::string &suffix) -> llvm::Constant * {
+    llvm::Function *target = module.getFunction(domain + suffix);
+    if (!target || target->isDeclaration()) {
+      return nullPtr;
+    }
+    auto *thunkTy = llvm::FunctionType::get(voidTy, {ptrTy}, false);
+    auto *fn = llvm::Function::Create(thunkTy, llvm::GlobalValue::InternalLinkage,
+                                      "__stride_dt_" + domain + suffix, module);
+    auto *entry = llvm::BasicBlock::Create(ctx, "entry", fn);
+    llvm::IRBuilder<> builder(entry);
+    llvm::SmallVector<llvm::Value *, 1> args;
+    if (target->arg_size() == 1) {
+      llvm::Value *state = fn->getArg(0);
+      if (state->getType() != target->getArg(0)->getType()) {
+        state = builder.CreatePointerCast(state, target->getArg(0)->getType());
+      }
+      args.push_back(state);
+    }
+    builder.CreateCall(target, args);
+    builder.CreateRetVoid();
+    return llvm::ConstantExpr::getPointerCast(fn, ptrTy);
+  };
+
+  std::vector<llvm::Constant *> entries;
+  for (const auto &domain : programDomains()) {
+    entries.push_back(llvm::ConstantStruct::get(
+        infoTy,
+        {cString(domain.name), cString(domain.parent), cString(domain.driver),
+         llvm::ConstantFP::get(f64, domain.rate),
+         llvm::ConstantInt::get(i32, domain.execution),
+         llvm::ConstantInt::get(i32, domain.stateSize),
+         llvm::ConstantInt::get(i32, domain.stateAlign),
+         thunk(domain.name, "_load"), thunk(domain.name, "_init"),
+         thunk(domain.name, "_reset"), thunk(domain.name, "_process"),
+         thunk(domain.name, "_stop")}));
+  }
+  auto *tableTy = llvm::ArrayType::get(infoTy, entries.size());
+  auto *table = new llvm::GlobalVariable(
+      module, tableTy, true, llvm::GlobalValue::ExternalLinkage,
+      llvm::ConstantArray::get(tableTy, entries), "stride_program_domains");
+  table->setAlignment(llvm::MaybeAlign(8));
+  new llvm::GlobalVariable(
+      module, i32, true, llvm::GlobalValue::ExternalLinkage,
+      llvm::ConstantInt::get(i32, entries.size()), "stride_program_domain_count");
+  return true;
+}
+
+const StrideDomainInfo *StrideEnvironment::domainTable(uint32_t *count) {
+  if (count) {
+    *count = 0;
+  }
+  if (!JIT) {
+    return nullptr;
+  }
+  auto tableSym = JIT->lookup("stride_program_domains");
+  if (!tableSym) {
+    llvm::consumeError(tableSym.takeError());
+    return nullptr;
+  }
+  auto countSym = JIT->lookup("stride_program_domain_count");
+  if (!countSym) {
+    llvm::consumeError(countSym.takeError());
+    return nullptr;
+  }
+#if LLVM_VERSION_MAJOR >= 15
+  auto *table = tableSym->toPtr<const StrideDomainInfo *>();
+  const auto *entries = countSym->toPtr<const uint32_t *>();
+#else
+  auto *table =
+      reinterpret_cast<const StrideDomainInfo *>(tableSym->getAddress());
+  const auto *entries =
+      reinterpret_cast<const uint32_t *>(countSym->getAddress());
+#endif
+  if (count) {
+    *count = *entries;
+  }
+  return table;
+}
+
+ResourcePlan StrideEnvironment::resourcePlan() const {
+  return ResourceResolver::resolve(mStrideEnv.m_tree);
+}
+
+std::string StrideEnvironment::programManifest() const {
+  const ResourcePlan plan = resourcePlan();
+  auto stringList = [](const std::vector<std::string> &items) {
+    std::string out = "[";
+    for (size_t i = 0; i < items.size(); ++i) {
+      out += (i ? ", " : "") + manifestJsonString(items[i]);
+    }
+    return out + "]";
+  };
+  std::ostringstream ss;
+  ss << "{\n";
+  ss << "  \"manifestVersion\": 1,\n";
+  ss << "  \"source\": " << manifestJsonString(m_primarySourcePath) << ",\n";
+  ss << "  \"target\": " << manifestJsonString(m_targetTriple) << ",\n";
+  ss << "  \"domains\": [";
+  bool first = true;
+  for (const auto &domain : programDomains()) {
+    ss << (first ? "\n" : ",\n");
+    first = false;
+    ss << "    {\"name\": " << manifestJsonString(domain.name)
+       << ", \"parent\": "
+       << (domain.parent.empty() ? "null" : manifestJsonString(domain.parent))
+       << ", \"driver\": "
+       << (domain.driver.empty() ? "null" : manifestJsonString(domain.driver))
+       << ", \"rate\": " << manifestNumber(domain.rate)
+       << ", \"execution\": " << domain.execution
+       << ", \"stateSize\": " << domain.stateSize
+       << ", \"stateAlign\": " << domain.stateAlign << ", \"functions\": [";
+    bool firstFn = true;
+    for (const auto &[has, fn] :
+         {std::pair<bool, const char *>{domain.hasLoad, "load"},
+          {domain.hasInit, "init"},
+          {domain.hasReset, "reset"},
+          {domain.hasProcess, "process"},
+          {domain.hasStop, "stop"}}) {
+      if (has) {
+        ss << (firstFn ? "" : ", ") << "\"" << fn << "\"";
+        firstFn = false;
+      }
+    }
+    ss << "], \"settings\": [";
+    bool firstSetting = true;
+    auto settingsIt = plan.runtimeSettings.find(domain.name);
+    if (settingsIt != plan.runtimeSettings.end()) {
+      for (const auto &setting : settingsIt->second) {
+        ss << (firstSetting ? "" : ", ") << "{\"name\": "
+           << manifestJsonString(setting.name)
+           << ", \"label\": " << manifestJsonString(setting.label)
+           << ", \"resource\": " << manifestJsonString(setting.resource)
+           << ", \"default\": " << manifestNumber(setting.defaultValue)
+           << ", \"minimum\": " << manifestNumber(setting.minimum)
+           << ", \"maximum\": " << manifestNumber(setting.maximum)
+           << ", \"possibleValues\": [";
+        for (size_t i = 0; i < setting.possibleValues.size(); ++i) {
+          ss << (i ? ", " : "") << manifestNumber(setting.possibleValues[i]);
+        }
+        ss << "]}";
+        firstSetting = false;
+      }
+    }
+    ss << "]}";
+  }
+  ss << (first ? "],\n" : "\n  ],\n");
+  ss << "  \"activeResources\": "
+     << stringList(std::vector<std::string>(plan.activeResources.begin(),
+                                            plan.activeResources.end()))
+     << ",\n";
+  ss << "  \"runtimeSources\": " << stringList(plan.runtimeSources) << ",\n";
+  ss << "  \"nativeDependencies\": [";
+  first = true;
+  for (const auto &native : plan.natives()) {
+    ss << (first ? "\n" : ",\n");
+    first = false;
+    ss << "    {\"name\": " << manifestJsonString(native.name)
+       << ", \"packageVersion\": " << manifestJsonString(native.packageVersion)
+       << ", \"url\": " << manifestJsonString(native.url)
+       << ", \"sha256\": " << manifestJsonString(native.sha256)
+       << ", \"cmakeTarget\": " << manifestJsonString(native.cmakeTarget)
+       << ", \"cmakeOptions\": " << stringList(native.cmakeOptions)
+       << ", \"license\": " << manifestJsonString(native.license)
+       << ", \"homepage\": " << manifestJsonString(native.homepage) << "}";
+  }
+  ss << (first ? "],\n" : "\n  ],\n");
+  // The functions the program calls but does not define: the platform
+  // functions its runtime (or host) provides
+  std::set<std::string> externals;
+  if (mStrideEnv.TheModule) {
+    for (const auto &fn : mStrideEnv.TheModule->functions()) {
+      if (fn.isDeclaration() && !fn.isIntrinsic() && !fn.use_empty()) {
+        externals.insert(fn.getName().str());
+      }
+    }
+  }
+  ss << "  \"externalFunctions\": [";
+  first = true;
+  for (const auto &name : externals) {
+    ss << (first ? "" : ", ") << manifestJsonString(name);
+    first = false;
+  }
+  ss << "]\n}\n";
+  return ss.str();
+}
+
 bool StrideEnvironment::emitObjectFile(const std::string &outputPath,
                                        const std::string &targetTriple,
                                        const std::string &cpu,
@@ -4548,7 +4937,14 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
   ss << "#define " << guard << "\n\n";
   ss << "#include <stdint.h>\n";
   ss << "#include <stdbool.h>\n";
-  ss << "#include <stddef.h>\n\n";
+  ss << "#include <stddef.h>\n";
+  const bool hasDomainTable =
+      mStrideEnv.TheModule &&
+      mStrideEnv.TheModule->getGlobalVariable("stride_program_domains");
+  if (hasDomainTable) {
+    ss << "#include \"stride_domain_table.h\"\n";
+  }
+  ss << "\n";
   ss << "#ifdef STRIDERUNTIME_STRING_H\n";
   ss << "using StrideStringView = strd::StrideStringView;\n";
   ss << "#elif !defined(STRIDE_STRING_VIEW_DEFINED)\n";
@@ -4640,7 +5036,7 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
       for (const auto &F : mStrideEnv.TheModule->functions()) {
         std::string fname = F.getName().str();
         if (fname.find("_invoker") != std::string::npos ||
-            fname.rfind("llvm.", 0) == 0)
+            fname.rfind("llvm.", 0) == 0 || fname.rfind("__", 0) == 0)
           continue;
         size_t pos = fname.find("_process");
         if (pos != std::string::npos) {
@@ -4867,7 +5263,9 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
         fname.find("_reset") != std::string::npos ||
         fname.find("_process") != std::string::npos ||
         fname.find("_invoker") != std::string::npos ||
-        fname.rfind("__", 0) == 0) {
+        fname.rfind("__", 0) == 0 ||
+        (fname.size() > 5 &&
+         fname.compare(fname.size() - 5, 5, "_stop") == 0)) {
       continue;
     }
     const auto &proto = protoPair.second;
@@ -4921,6 +5319,14 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
       ss << "void";
     }
     ss << ");\n\n";
+  }
+
+  if (hasDomainTable) {
+    ss << "/**\n";
+    ss << " * @brief The domains a runtime runs (stride_domain_table.h).\n";
+    ss << " */\n";
+    ss << "extern const StrideDomainInfo stride_program_domains[];\n";
+    ss << "extern const uint32_t stride_program_domain_count;\n\n";
   }
 
   ss << "#ifdef __cplusplus\n";

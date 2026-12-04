@@ -5,7 +5,7 @@
 # 4. postSubdomains (PostSubA, PostSubB)
 
 _domainDefinition ParentDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     preSubdomains: [PreSubA, PreSubB]
     postSubdomains: [PostSubA, PostSubB]
@@ -14,28 +14,28 @@ _domainDefinition ParentDomain {
 }
 
 _domainDefinition PreSubA {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition PreSubB {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition PostSubA {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition PostSubB {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''

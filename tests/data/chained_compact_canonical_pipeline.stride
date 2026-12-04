@@ -1,7 +1,7 @@
 # Test chaining compact syntax callable and canonical callable in a pipeline
 
 _domainDefinition PipelineDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal PipeIn { domain: PipelineDomain type: Real }

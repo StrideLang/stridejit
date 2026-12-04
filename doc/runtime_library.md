@@ -163,10 +163,45 @@ There are no by-value versions: calling conventions for structs passed by value 
 
 ## 5. Random Numbers
 
-Header: `include/stride/stridejit/strideruntime_random.h`. Used by `RandomInt` and `RandomChance` (strideroot `library/1.0/Random.stride`, through the JIT platform module `_RandomInt` in `frameworks/JIT/1.0/platformlib/Random.stride`).
+Header: `include/stride/stridejit/strideruntime_random.h`. Used by `RandomInt` and `RandomChance` (strideroot `library/1.0/Random.stride`, through the JIT platform module `_RandomInt` in `frameworks/Desktop/1.0/platformlib/Random.stride`).
 
 - `int32_t __stride_jit_random_int(int32_t min, int32_t max)`: a number from `min` to `max`, both included (swapped if given the wrong way round). Unbiased, and the same on every platform: it does not use `std::uniform_int_distribution`.
 - `void stride_random_seed(uint64_t seed)`: seeds the built-in generator (splitmix64).
 - `void stride_random_set_source(const StrideRandomSource *source)`: hands every call to the host instead, or back to the built-in generator with `nullptr`. A host that saves and restores its state (a game engine taking snapshots) keeps the generator itself; libgame installs its `Game`'s generator this way.
 
 The platform module is not `pure`, so a call is never folded or run while compiling.
+
+---
+
+## 6. The Domain Table
+
+A runtime needs to know which domains a program has and how to run them.
+`StrideEnvironment::emitDomainTable()` (after `generateIr`, before
+`compileInMemory` or `emitObjectFile`) adds two symbols to the program,
+declared in `stride/stridejit/stride_domain_table.h` (plain C):
+
+```c
+extern const StrideDomainInfo stride_program_domains[];
+extern const uint32_t stride_program_domain_count;
+```
+
+Each entry describes a domain a host or driver runs: its name, parent, driver
+(`_domainDefinition`'s `driver`), rate (-1 once, 0 as often as possible, NaN
+asynchronous), execution, the size and alignment of its state block, and
+`load`, `init`, `reset`, `process` and `stop` (the `onStop` streams). Every
+function takes the state block, even for a domain without state, so a runtime
+calls them all the same way. Subdomains their parent's `process` calls
+(`preSubdomains`, `postSubdomains`, rate-divided children) are not listed, nor
+domains whose functions take external arguments.
+
+- JIT: `StrideEnvironment::domainTable(&count)` returns the JIT's table.
+- AOT: the table is in the object file, and `generateCHeaderString()`
+  declares it.
+- `StrideEnvironment::programManifest()` describes the same domains as JSON,
+  with the program's resource plan (`resourcePlan()`: drivers, native
+  libraries, runtime sources, runtime settings) and the platform functions it
+  calls.
+
+The Desktop framework's runtime (`strideroot/frameworks/Desktop/1.0/runtime`,
+`stride_host.h`) runs a program from its table; `stride build` writes a CMake
+project around it (`strideroot/doc/desktop.md`).

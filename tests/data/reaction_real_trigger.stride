@@ -1,6 +1,6 @@
 # A reaction's trigger must be a switch: a Real is an error.
 _domainDefinition RootDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: [ ]
     domainIncludes: []

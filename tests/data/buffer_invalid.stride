@@ -1,6 +1,6 @@
 # frameSize larger than capacity must be rejected
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

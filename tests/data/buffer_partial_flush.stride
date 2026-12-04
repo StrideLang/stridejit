@@ -1,6 +1,6 @@
 # A switch registered as the buffer trigger flushes a partial frame
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         switch FlushIn { domain: BufferDom default: off }

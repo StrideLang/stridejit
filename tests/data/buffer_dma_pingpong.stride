@@ -1,7 +1,7 @@
 # Ping-pong as plain configuration: frames of half the capacity on
 # TriggerHalf alternate between the two halves, without mirroring
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
 

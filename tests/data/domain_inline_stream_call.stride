@@ -3,20 +3,20 @@
 # - CondTrig >> InlineSubB(); runs conditionally at its exact stream position
 
 _domainDefinition ParentDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition InlineSubA {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition InlineSubB {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''

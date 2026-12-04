@@ -3,7 +3,7 @@
 # subdomains still run in list order.
 
 _domainDefinition ParentDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     preSubdomains: [UnusedPreSub, ActivePreSub]
     postSubdomains: [ActivePostSub, UnusedPostSub]
@@ -11,28 +11,28 @@ _domainDefinition ParentDomain {
 }
 
 _domainDefinition UnusedPreSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition ActivePreSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition ActivePostSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition UnusedPostSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: 100
     domainFunctionCode: ''

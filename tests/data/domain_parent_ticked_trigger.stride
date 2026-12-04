@@ -3,20 +3,20 @@
 # - SwitchTriggeredSub has parentDomain: ParentDomain and trigger: FireSub
 # - BufferTriggeredSub has parentDomain: ParentDomain and trigger: WinBuf.ready
 _domainDefinition ParentDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition SwitchTriggeredSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     trigger: FireSub
     domainFunctionCode: ''
 }
 
 _domainDefinition BufferTriggeredSub {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     trigger: WinBuf.ready
     domainFunctionCode: ''

@@ -111,6 +111,7 @@ set(STRIDERUNTIME_SRC
 set(STRIDERUNTIME_HEADERS
   include/stride/stridejit/strideruntime_string.h
   include/stride/stridejit/stride_status.h
+  include/stride/stridejit/stride_domain_table.h
   include/stride/stridejit/strideruntime_random.h
   include/stride/stridejit/strideruntime_sleep.h
   include/stride/stridejit/strideruntime_gpio.h

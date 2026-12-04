@@ -1,7 +1,7 @@
 # Buf.frame >> Block copies the current frame, oldest first, without
 # consuming it. Frames of 4 out of a capacity of 8 (mirrored storage).
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

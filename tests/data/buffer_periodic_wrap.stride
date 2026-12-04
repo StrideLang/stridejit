@@ -1,6 +1,6 @@
 # Periodic trigger with a hop that does not divide the capacity (6 % 4 != 0)
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
 

@@ -1,5 +1,5 @@
 _domainDefinition TestDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: []
     outputs: [

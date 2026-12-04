@@ -31,7 +31,9 @@
 
 #include "stride/parser/ast.h"
 #include "stride/stridegen/componentregistry.hpp"
+#include "stride/stridegen/resourceresolver.hpp"
 #include "stride/stridejit/hostfunction.hpp"
+#include "stride/stridejit/stride_domain_table.h"
 #include "stride/stridejit/statelayout.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/cachemanager.h"
@@ -273,6 +275,41 @@ public:
   // Emits global `__stride_<Domain>_state` zero-initialized byte arrays for each
   // stateful domain in the module so C runtimes (e.g. AVR) can pass them directly.
   void emitDomainStateBuffers();
+
+  // A domain a host or driver runs (an entry of the domain table, see
+  // stride_domain_table.h): its functions take at most the state block.
+  // Subdomains their parent's process calls are not listed.
+  struct ProgramDomain {
+    std::string name;
+    std::string parent;  // empty at the top
+    std::string driver;  // empty: the host steps it
+    double rate{-1.0};   // -1 one-shot, 0 continuous, NaN no rate
+    int execution{0};    // _DomainExecution
+    uint64_t stateSize{0};
+    uint64_t stateAlign{1};
+    bool hasLoad{false};
+    bool hasInit{false};
+    bool hasReset{false};
+    bool hasProcess{false};
+    bool hasStop{false};
+  };
+  // After generateIr
+  std::vector<ProgramDomain> programDomains() const;
+  // Adds stride_program_domains and stride_program_domain_count to the
+  // module (stride_domain_table.h). After generateIr, before compileInMemory
+  // or emitObjectFile. Calling it again does nothing.
+  bool emitDomainTable();
+  // The JIT's table, after emitDomainTable and compileInMemory; nullptr when
+  // the program has none. count receives its number of entries.
+  const StrideDomainInfo *domainTable(uint32_t *count = nullptr);
+  // What the program uses of its framework (active domains, their drivers,
+  // native libraries, runtime sources and runtime settings), after
+  // generateIr. See ResourceResolver.
+  ResourcePlan resourcePlan() const;
+  // What a builder or runtime needs to know about the program, as JSON:
+  // target, domains (as in the table) with their runtime settings, drivers,
+  // native libraries, runtime sources, and the platform functions it calls.
+  std::string programManifest() const;
   // Whether constants filled by streams are filled while compiling (the
   // default) or by their streams at load time
   void setConstantEvaluation(bool enabled) { m_evaluateConstants = enabled; }
@@ -554,7 +591,7 @@ private:
   // of that name. Any other framework, or no system at all, gives the JIT
   // framework.
   std::vector<ASTNode> frameworkPlatformMembers(const ASTNode &tree) const;
-  // The JIT framework's platformlib members. Constant fills always run on the
+  // The Desktop framework's platformlib members. Constant fills always run on the
   // host, so they use these whatever the target.
   std::vector<ASTNode> hostPlatformMembers() const;
   // Declares the platformModules among `members` in `frameworkScope`.

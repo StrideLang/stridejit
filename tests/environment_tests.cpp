@@ -184,7 +184,7 @@ TEST(StrideEnvironmentTest, BenchmarkASTCacheVsParse) {
   {
     std::ofstream out(largeFixture);
     out << "_domainDefinition BenchmarkDomain {\n"
-        << "  framework: _JitFramework\n"
+        << "  framework: _DesktopFramework\n"
         << "  rate: -1\n"
         << "  outputs: [\n"
         << "    signal Out { domain: BenchmarkDomain type: Real }\n"
@@ -291,7 +291,7 @@ TEST(StrideEnvironmentTest, CompiledObjectAndBitcodeCaching) {
   {
     std::ofstream out(sourceFile);
     out << "_domainDefinition TestDomain {\n"
-        << "  framework: _JitFramework\n"
+        << "  framework: _DesktopFramework\n"
         << "  rate: -1\n"
         << "  outputs: [\n"
         << "    signal Out { domain: TestDomain type: Real }\n"
@@ -384,7 +384,7 @@ TEST(StrideEnvironmentTest, MultiVersionJitBinaryCoexistence) {
   {
     std::ofstream out(sourceFile);
     out << "_domainDefinition TestDomain {\n"
-        << "  framework: _JitFramework\n"
+        << "  framework: _DesktopFramework\n"
         << "  rate: -1\n"
         << "  outputs: [\n"
         << "    signal Out { domain: TestDomain type: Real }\n"

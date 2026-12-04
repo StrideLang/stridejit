@@ -699,6 +699,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
 
   state.stateMachineInfos.clear();
   state.interruptDomains.clear();
+  state.parentTickedDomains.clear();
   state.isrSharedVariables.clear();
   state.isCurrentDomainInterrupt = false;
   for (const auto &node : tree->getChildren()) {
@@ -961,6 +962,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
           __FILE__, __LINE__));
       generatedIRCode.GlobalSignals.push_back(phaseDecl);
     }
+    state.parentTickedDomains.insert(childName);
     vec.push_back(std::move(sub));
     (void)generatedIRCode.domainGeneratedCode[parentName];
   };
@@ -1656,6 +1658,38 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
     llvm::Function *resetLlvm = resetFunc->codegen(state);
     if (resetLlvm) {
       generateInvoker(resetLlvm, state);
+    }
+
+    // <Domain>_stop runs the onStop streams, before a driver stops the
+    // domain (DomainStop, or the program ending)
+    if (auto onStop = domainDecl ? domainDecl->getPropertyValue("onStop")
+                                 : nullptr;
+        onStop && onStop->getNodeType() == AST::List &&
+        !onStop->getChildren().empty()) {
+      auto stopBody = generateStreamsForNodes(onStop->getChildren(), scope,
+                                              state, domainName);
+      auto stopProto = std::make_unique<PrototypeAST>(
+          std::string(domainName + "_stop"),
+          /* InArgs */ std::vector<PrototypeArg>{},
+          /* OutArgs */ std::vector<PrototypeArg>{},
+          /* InternalPersistentArgs */ internalArgs,
+          /* PropertyArgs */ std::vector<PrototypeArg>{}, ExternalArgs,
+          std::vector<PrototypeArg>{});
+      auto stopFunc = std::make_unique<FunctionAST>(std::move(stopProto),
+                                                    std::move(stopBody));
+      stopFunc->callType = CallableType::DomainFunction;
+      stopFunc->hasState = domainNeedsState;
+      stopFunc->funcInstance = domainDecl;
+      if (domainDecl) {
+        stopFunc->line = domainDecl->getLine();
+        stopFunc->column = domainDecl->getColumn();
+        stopFunc->relativeFilename = domainDecl->getRelativeFilename();
+        stopFunc->absoluteFilename = domainDecl->getAbsoluteFilename();
+      }
+      stopFunc->displayName = domainName + "::stop";
+      if (auto *stopLlvm = stopFunc->codegen(state)) {
+        generateInvoker(stopLlvm, state);
+      }
     }
 
     auto initFunc = std::make_unique<FunctionAST>(std::move(initProto),

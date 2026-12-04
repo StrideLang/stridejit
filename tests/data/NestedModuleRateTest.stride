@@ -44,7 +44,7 @@ module Outer {
 }
 
 _domainDefinition SlowDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 10
     substitutions: []
     domainIncludes: []
@@ -59,7 +59,7 @@ _domainDefinition SlowDom {
 SlowIn >> Outer() >> SlowOut;
 
 _domainDefinition FastDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 20
     substitutions: []
     domainIncludes: []

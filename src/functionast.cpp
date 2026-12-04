@@ -382,7 +382,7 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
   llvm::AllocaInst *calleeStatus = nullptr;
   if (callType == CallableType::DomainFunction) {
     std::string domName = P.getName();
-    for (const char *suffix : {"_process", "_init", "_reset", "_cleanup"}) {
+    for (const char *suffix : {"_process", "_init", "_reset", "_cleanup", "_stop"}) {
       size_t pos = domName.find(suffix);
       if (pos != std::string::npos) {
         domName = domName.substr(0, pos);

@@ -1,6 +1,6 @@
 # A buffer can't be read by name; Buf.frame is the peek
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

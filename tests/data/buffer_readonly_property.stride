@@ -1,6 +1,6 @@
 # count is public but not writeable, so a declaration can't set it
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

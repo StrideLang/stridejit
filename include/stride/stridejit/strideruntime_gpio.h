@@ -5,7 +5,7 @@
 
 #include "stride/stridejit/strideruntime_string.h" // STRIDE_EXPORT
 
-// A simulated GPIO register file for the JIT framework. The DigitalIO
+// A simulated GPIO register file for the Desktop framework. The DigitalIO
 // modules call these with the register addresses of the board's device, so a
 // portable program runs on the desktop exactly as it would on the board,
 // and a test can set inputs and read outputs and direction registers.

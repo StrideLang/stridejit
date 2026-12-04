@@ -34,21 +34,36 @@ public:
     if (!env.compileInMemory()) {
       return false;
     }
-    state = env.allocateSharedState(m_domainName);
-    if (!state) {
-      return false;
+    // A child domain (the framework's timer domain is RootDomain's) keeps
+    // its signals in globals and has no state block
+    if (env.getStateAllocSize(m_domainName) > 0) {
+      state = env.allocateSharedState(m_domainName);
+      if (!state) {
+        return false;
+      }
     }
     invoke(m_domainName + "_init");
     return true;
   }
 
   template <typename T> void set(const std::string &name, T value) {
+    if (!state) {
+      T *global = env.getGlobal<T>(name);
+      ASSERT_NE(global, nullptr) << "No global " << name;
+      *global = value;
+      return;
+    }
     EXPECT_TRUE(env.setStateVar<T>(state.get(), name, value, std::nullopt,
                                    m_domainName))
         << "No state variable " << name;
   }
 
   template <typename T> T get(const std::string &name) {
+    if (!state) {
+      T *global = env.getGlobal<T>(name);
+      EXPECT_NE(global, nullptr) << "No global " << name;
+      return global ? *global : T{};
+    }
     auto value =
         env.getStateVar<T>(state.get(), name, std::nullopt, m_domainName);
     EXPECT_TRUE(value.has_value()) << "No state variable " << name;
@@ -74,7 +89,7 @@ TEST(JitSequencerTest, SecondsBasic) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     outputs: [
         signal OutVal { domain: SeqDom type: Int default: 0 }
@@ -107,7 +122,7 @@ TEST(JitSequencerTest, DeltaTimingBurstAndMultiParameters) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     outputs: [
         signal LastNote { domain: SeqDom type: Int default: 0 }
@@ -198,7 +213,7 @@ TEST(JitSequencerTest, TicksModeAbsoluteLoopInUnratedDomain) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     outputs: [
         signal OutVal { domain: SeqDom type: Int default: 0 }
@@ -259,7 +274,7 @@ TEST(JitSequencerTest, ControlsAndDebugTelemetry) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     inputs: [
         switch StartSig { domain: SeqDom default: off }
@@ -335,7 +350,7 @@ sequencer TimerSeq {
     ]
 }
 )";
-  ASSERT_TRUE(fix.compileSource("timer_default_domain", src, "JitTimerDomain"));
+  ASSERT_TRUE(fix.compileSource("timer_default_domain", src, "DesktopTimerDomain"));
   fix.process(); // t=0.000 -> 42
   EXPECT_EQ(fix.get<int32_t>("TimerOut"), 42);
   fix.process(); // t=0.001
@@ -348,7 +363,7 @@ TEST(JitSequencerTest, TimerBackendWithClockAndNextDelay) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition TimerDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 1000
     inputs: [
         signal HostClock { domain: TimerDom type: Real default: 0.0 }
@@ -412,7 +427,7 @@ TEST(JitSequencerTest, TriggerBackendExternalClock) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         switch ExtStep { domain: SeqDom default: off }
@@ -472,7 +487,7 @@ TEST(JitSequencerTest, LoopTimePhaseAlignedNonIntegerRate) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     outputs: [
         signal OutVal { domain: SeqDom type: Int default: 0 }
@@ -527,7 +542,7 @@ TEST(JitSequencerTest, BufferModeTableAndDynamicLength) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     inputs: [
         switch LoadNew { domain: SeqDom default: off }
@@ -604,7 +619,7 @@ TEST(JitSequencerTest, RateScaleTempoScaling) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     inputs: [
         signal Tempo { domain: SeqDom type: Real default: 2.0 }
@@ -641,7 +656,7 @@ TEST(JitSequencerTest, RepeatCountWithLoopTime) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     outputs: [
         signal FireCount { domain: SeqDom type: Int default: 0 }
@@ -690,7 +705,7 @@ TEST(JitSequencerTest, MaxEventsPerTickCapsBurstAndSignalsOverflow) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     outputs: [
         signal OutVal { domain: SeqDom type: Int default: 0 }
@@ -734,7 +749,7 @@ BurstSeq.burstOverflow >> OverflowOut;
 TEST(JitSequencerTest, DeltaTicksWithFloatTimesEmitsWarningAndWorks) {
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     outputs: [
         signal OutVal { domain: SeqDom type: Int default: 0 }
@@ -779,7 +794,7 @@ TEST(JitSequencerTest, RejectsMismatchedParameterTableSize) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
@@ -804,7 +819,7 @@ TEST(JitSequencerTest, RejectsOutOfBoundsParamIndex) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
@@ -829,7 +844,7 @@ TEST(JitSequencerTest, RejectsSecondsInUnratedDomainWithoutClock) {
   SequencerFixture fix;
   const std::string src = R"(
 _domainDefinition SeqDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     domainFunctionCode: ''
 }

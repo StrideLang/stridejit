@@ -1,5 +1,5 @@
 _domainDefinition RootDomain {
-	framework: _JitFramework
+	framework: _DesktopFramework
 	rate: -1 # -1 is 'one-shot/final' domain
     substitutions: [ ]
     domainIncludes: []
@@ -36,7 +36,7 @@ signal Small { type: UInt8 default: 10 domain: RootDomain }
 -1i8 >> SignedByte;
 0xFFFF_FFFF_FFFF_FFFFu64 >> AllBits;
 0xFFFF_FFFF_FFFF_FFFFu64 >> AllBitsReal;
-# UInt is UInt32 in the JIT framework
+# UInt is UInt32 in the Desktop framework
 4_000_000_000u >> PlatformUnsigned;
 # A Float32 literal keeps Float32 precision in a Float64 signal
 0.1f32 >> SingleTenth;

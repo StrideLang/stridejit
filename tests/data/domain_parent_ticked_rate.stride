@@ -3,20 +3,20 @@
 # - SubDiv4Domain has parentDomain: ParentDomain and rate: ParentDomain.rate / 4 (25 Hz)
 # - SubMul2Domain has parentDomain: ParentDomain and rate: ParentDomain.rate * 2 (200 Hz)
 _domainDefinition ParentDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: 100
     domainFunctionCode: ''
 }
 
 _domainDefinition SubDiv4Domain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: ParentDomain.rate / 4
     domainFunctionCode: ''
 }
 
 _domainDefinition SubMul2Domain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: ParentDomain
     rate: ParentDomain.rate * 2
     domainFunctionCode: ''

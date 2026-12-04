@@ -1,6 +1,6 @@
 # A block that doesn't hold exactly one frame is rejected
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

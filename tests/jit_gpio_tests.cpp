@@ -1,5 +1,5 @@
 // Portable GPIO: a program uses gpioPins from a hardware file through the
-// DigitalIO modules. Under the JIT framework the registers are simulated
+// DigitalIO modules. Under the Desktop framework the registers are simulated
 // (strideruntime_gpio.h), so these tests run the same Stride code that runs
 // on a board and look at the registers it writes.
 
@@ -28,7 +28,7 @@ package SimMcu
 import Gpio
 
 device SimMcu {
-    platform: JIT
+    platform: Desktop
     ports: [
         gpioPort PortA {
             width: 32 output: 4096 input: 4100 direction: 4104
@@ -61,7 +61,7 @@ package SimBoard
 import SimMcu
 
 hardwareBoard SimBoard {
-    platform: JIT
+    platform: Desktop
     overlays: SimMcu
     pins: [
         pin P0 { port: PortA bit: 0 },
@@ -107,7 +107,7 @@ gpioPin Relay { pin: SimBoard::P2 mode: Gpio::PinOutput outputType: Gpio::Output
 
 // The program: nothing in it names the framework's domains or a register.
 const char *kProgram = R"(
-use JIT version 1.0 on SimRig
+use Desktop version 1.0 on SimRig
 
 import DigitalIO
 import SimRig
@@ -179,24 +179,24 @@ TEST(JITGpioTest, PortableProgramOnReadModifyWritePort) {
   EXPECT_EQ(reg(4108) & 0x1u, 0x1u);  // Button pull-up
   EXPECT_EQ(reg(4104) & 0x7u, 0x6u);  // Status out, Relay driving low, Button in
 
-  auto timerState = strenv.allocateSharedState("JitTimerDomain");
+  auto timerState = strenv.allocateSharedState("DesktopTimerDomain");
   void *timerArgs[] = {timerState.get()};
-  auto loopState = strenv.allocateSharedState("JitLoopDomain");
+  auto loopState = strenv.allocateSharedState("DesktopLoopDomain");
   void *loopArgs[] = {loopState.get()};
 
   // Button is active low: a low input is a press, which releases the relay
   __stride_jit_gpio_poke(4100, 0x0);
-  strenv.invoke("JitTimerDomain_process", timerArgs);
+  strenv.invoke("DesktopTimerDomain_process", timerArgs);
   EXPECT_EQ(reg(4104) & 0x4u, 0x0u);  // released: direction bit cleared
   EXPECT_EQ(reg(4096) & 0x4u, 0x0u);  // open drain never drives high
   __stride_jit_gpio_poke(4100, 0x1);
-  strenv.invoke("JitTimerDomain_process", timerArgs);
+  strenv.invoke("DesktopTimerDomain_process", timerArgs);
   EXPECT_EQ(reg(4104) & 0x4u, 0x4u);  // not pressed: driven low
 
   // The loop blinks Status
-  strenv.invoke("JitLoopDomain_process", loopArgs);
+  strenv.invoke("DesktopLoopDomain_process", loopArgs);
   bool first = reg(4096) & 0x2u;
-  strenv.invoke("JitLoopDomain_process", loopArgs);
+  strenv.invoke("DesktopLoopDomain_process", loopArgs);
   bool second = reg(4096) & 0x2u;
   EXPECT_NE(first, second);
 }
@@ -224,10 +224,10 @@ TEST(JITGpioTest, SameProgramRewiredToSetClearPort) {
   EXPECT_EQ(reg(12288) & 0x2u, 0x2u);
   EXPECT_EQ((reg(8204) >> 10) & 0x3u, 1u);  // Q5 mode output
 
-  auto loopState = strenv.allocateSharedState("JitLoopDomain");
+  auto loopState = strenv.allocateSharedState("DesktopLoopDomain");
   void *loopArgs[] = {loopState.get()};
   size_t before = writes.size();
-  strenv.invoke("JitLoopDomain_process", loopArgs);
+  strenv.invoke("DesktopLoopDomain_process", loopArgs);
   ASSERT_EQ(writes.size(), before + 1);
   // A Status write is one store to the set/clear register, never a read
   EXPECT_EQ(writes.back().address, 8200u);
@@ -244,7 +244,7 @@ TEST(JITGpioTest, MisusedPinsDoNotCompile) {
 
   // Driving an input pin
   auto drivesInput = project.write("DrivesInput.stride", R"(
-use JIT version 1.0 on SimRig
+use Desktop version 1.0 on SimRig
 import DigitalIO
 import SimRig
 switch On { default: on domain: PlatformLoopDomain }
@@ -262,7 +262,7 @@ hardwareBoard BadRig { overlays: SimBoard }
 gpioPin Sink { pin: SimBoard::P1 mode: Gpio::PinInput pull: Gpio::PullDown }
 )");
   auto badPull = project.write("BadPull.stride", R"(
-use JIT version 1.0 on BadRig
+use Desktop version 1.0 on BadRig
 import DigitalIO
 import BadRig
 switch Level { default: off domain: PlatformLoopDomain }
@@ -530,7 +530,7 @@ TEST(JITGpioTest, PioEncoderEmits16BitInstructionTable) {
   Project project("pio_ws2812");
   auto program = project.write("PioTest.stride", R"(
 _domainDefinition PioTxDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     parentDomain: RootDomain
     execution: ExecutionHardware
     requiresResources: [_Pio0_Sm0, _PioRegX]

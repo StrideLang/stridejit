@@ -1,7 +1,7 @@
 # InputPort.size of a port fed by a buffer is the buffer's frameSize (4),
 # not its capacity (8)
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
         signal AudioIn { domain: BufferDom type: Real }

@@ -1,6 +1,6 @@
 import Dsp::Generators as Generators
-_domainDefinition RootDomain { framework: _JitFramework rate: none }
-_domainDefinition AudioDomain { framework: _JitFramework rate: 48000 parentDomain: RootDomain }
+_domainDefinition RootDomain { framework: _DesktopFramework rate: none }
+_domainDefinition AudioDomain { framework: _DesktopFramework rate: 48000 parentDomain: RootDomain }
 
 signal Freq { domain: AudioDomain default: 480.0 type: Real }
 signal Out { domain: AudioDomain default: 0.0 type: Real }

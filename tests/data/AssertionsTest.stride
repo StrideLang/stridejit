@@ -3,7 +3,7 @@
 import Testing as Testing
 
 _domainDefinition TestDomain {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     substitutions: []
     domainIncludes: []

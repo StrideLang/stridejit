@@ -1,6 +1,6 @@
 # Sliding window N=4, H=2 over capacity 8: overlapping frames read in order across the wrap (mirrored storage)
 _domainDefinition BufferDom {
-    framework: _JitFramework
+    framework: _DesktopFramework
     rate: -1
     inputs: [
 
