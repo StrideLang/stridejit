@@ -5764,6 +5764,9 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
   std::vector<std::unique_ptr<ExprAST>> collected;
   std::map<std::string, std::vector<std::unique_ptr<ExprAST>>> domainExprs;
   std::vector<std::string> domainOrder;
+  // Where each expression went, in the order the streams are written: a
+  // callable that isn't split into domain slices runs them in this order
+  std::vector<std::pair<std::string, size_t>> writtenOrder;
   // Generate function code by going through stream blocks.
   auto streamBlocks =
       ASTQuery::getContainedStreamEntities(funcDecl, functionScope, tree);
@@ -5778,6 +5781,8 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
           if (domainExprs.find(domainCode.first) == domainExprs.end()) {
             domainOrder.push_back(domainCode.first);
           }
+          writtenOrder.push_back(
+              {domainCode.first, domainExprs[domainCode.first].size()});
           domainExprs[domainCode.first].push_back(
               std::move(domainCode.second.expr.front()));
           domainCode.second.expr.erase(domainCode.second.expr.begin());
@@ -6027,10 +6032,10 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
     return nullptr;
   }
 
-  for (const auto &domKey : domainOrder) {
-    for (auto &e : domainExprs[domKey]) {
-      collected.push_back(std::move(e));
-    }
+  // In the order written, not grouped by domain: a loop's streams that read
+  // a property bound to a domain signal are not moved after the others
+  for (const auto &[domKey, index] : writtenOrder) {
+    collected.push_back(std::move(domainExprs[domKey][index]));
   }
 
   auto proto = std::make_unique<PrototypeAST>(
