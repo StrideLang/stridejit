@@ -27,6 +27,9 @@ void printUsage(const char *progName) {
                "file path\n"
             << "  --root <path>        Explicit STRIDEROOT path for library "
                "definitions\n"
+            << "  -O0, -O1, -O2, -O3   Optimization level of the JIT (default 2);\n"
+            << "                       comparing -O0 with -O2 finds code that\n"
+            << "                       depends on the optimizer\n"
             << "  --no-cache           Disable AST and binary cache completely\n"
             << "  --force, -f          Force recompilation bypassing cached AST and binaries\n"
             << "  -v, --verbose        Enable verbose output\n"
@@ -53,6 +56,7 @@ int main(int argc, char *argv[]) {
   std::string junitPath;
   std::string strideRoot;
   int repeatCount = 1;
+  int optimizationLevel = -1; // the environment's default
   bool verbose = false;
 
   for (int i = 1; i < argc; ++i) {
@@ -95,6 +99,9 @@ int main(int argc, char *argv[]) {
       junitPath = argv[++i];
     } else if (arg == "--root" && i + 1 < argc) {
       strideRoot = argv[++i];
+    } else if (arg.size() == 3 && arg[0] == '-' && arg[1] == 'O' &&
+               arg[2] >= '0' && arg[2] <= '3') {
+      optimizationLevel = arg[2] - '0';
     } else if (arg[0] != '-') {
       targetPath = arg;
     } else {
@@ -163,6 +170,9 @@ int main(int argc, char *argv[]) {
       } else {
         // JIT in-memory execution mode
         StrideEnvironment strenv(strideRoot);
+        if (optimizationLevel >= 0) {
+          strenv.setOptimizationLevel(optimizationLevel);
+        }
         if (!strenv.generateIr(file, /*emitAllFunctions=*/true)) {
           std::cerr << "Error compiling IR for: " << file << "\n";
           for (const auto &spec : specs) {
