@@ -1,0 +1,27 @@
+# A String passed to a property whose entity is a Real: storing the String
+# into the Real's temporary would write past it (16 bytes into 8). The
+# compile fails instead.
+_domainDefinition RootDomain {
+    framework: _JitFramework
+    rate: -1
+    outputs: [ signal Out { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Report {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+        propertyInputPort MessagePort { name: "message" entity: Message }
+    ]
+    entities: [
+        signal Input { type: Real }
+        signal Output { type: Real }
+        signal Message { type: Real }
+    ]
+    streams: [
+        Input >> Output;
+    ]
+}
+
+1.0 >> Report(message: "hello") >> Out;

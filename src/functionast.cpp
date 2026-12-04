@@ -2055,6 +2055,24 @@ void processArgGroup(
             if (newArgVal->getType() != elemTy) {
               newArgVal = convertScalar(state, newArgVal, elemTy);
             }
+            if (newArgVal->getType() != elemTy) {
+              // Not convertible (a String where the callee takes a Real):
+              // storing it would write past the temporary. The callee's
+              // port entity is usually undeclared, so its type defaulted.
+              std::string have;
+              std::string want;
+              llvm::raw_string_ostream haveStream(have);
+              llvm::raw_string_ostream wantStream(want);
+              newArgVal->getType()->print(haveStream);
+              elemTy->print(wantStream);
+              LOG_ERROR() << "Argument " << varName << " is a "
+                          << haveStream.str() << " value, but the callee takes "
+                          << wantStream.str()
+                          << ": check the type of the callee's port entity"
+                          << std::endl;
+              ++state.compileErrors;
+              elemTy = newArgVal->getType();
+            }
             llvm::AllocaInst *tempAlloc = state.CreateEntryBlockAlloca(
                 TheFunction, varName + "_tmp", elemTy);
 

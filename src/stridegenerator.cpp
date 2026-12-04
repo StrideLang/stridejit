@@ -3452,12 +3452,20 @@ void StrideGenerator::collectPropertyArgs(
               entityName, {{funcDecl, entities->getChildren()}}, nullptr);
           if (entityDecl) {
             fallback = entityDecl->getPropertyValue("default");
+            // A trigger nothing drives never fires
+            if (!fallback && entityDecl->getEntityType() == "trigger") {
+              fallback = std::make_shared<ValueNode>(
+                  false, func->getFilename().c_str(), func->getLine());
+            }
           }
         }
         if (!fallback) {
+          // Leaving it out would shift the other properties onto the wrong
+          // parameters
           LOG_ERROR() << func->getFilename() << ":" << func->getLine() << " "
                       << func->getName() << " needs its " << portName
                       << " property: it has no default" << std::endl;
+          ++state.compileErrors;
           continue;
         }
         complete.push_back(std::make_shared<PropertyNode>(

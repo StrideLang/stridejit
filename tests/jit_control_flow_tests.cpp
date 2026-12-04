@@ -458,6 +458,22 @@ TEST(JITControlFlowTest, TimerConfigurationFilledWhileCompiling) {
   EXPECT_NEAR(rateValue->getValueAPF().convertToDouble(), 1000.0, 1e-9);
 }
 
+// A value that can't be converted to the callee's parameter type (a String
+// for a Real) fails the compile instead of being stored past the end of
+// the parameter's temporary. Validation is off to reach the JIT's check.
+TEST(JITControlFlowTest, CallArgumentTypeMismatchFails) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  strenv.setValidate(false);
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "call_argument_type_mismatch.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  EXPECT_FALSE(generated) << logs;
+  EXPECT_NE(logs.find("check the type of the callee's port entity"),
+            std::string::npos)
+      << logs;
+}
+
 // Select's main input is its condition: Pick >> Select(whenOn: 7 whenOff: In)
 // gives 7 when Pick is on and In when it is off
 TEST(JITControlFlowTest, SelectPicksWithItsCondition) {
