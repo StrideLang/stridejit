@@ -572,6 +572,54 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
         resolved = false;
       }
     }
+    // Library code takes its domain from a port: naming a domain is for
+    // frameworks and programs. Checked with the library's own tests.
+    if (programInRoot) {
+      const std::string libraryDir = strideRoot + "/library";
+      std::function<void(const ASTNode &)> checkNamedDomains =
+          [&](const ASTNode &node) {
+            if (!node || (node->getNodeType() != AST::Declaration &&
+                          node->getNodeType() != AST::ArrayDeclaration)) {
+              return;
+            }
+            auto decl = std::static_pointer_cast<DeclarationNode>(node);
+            const std::string file = decl->getFilename();
+            std::string normalized = file;
+            std::replace(normalized.begin(), normalized.end(), '\\', '/');
+            const bool inLibrary =
+                isInsideDirectory(file, libraryDir) &&
+                normalized.find("/tests/") == std::string::npos;
+            auto domain = decl->getPropertyValue("domain");
+            // Written in the library file, not filled in by the compiler
+            // from a call site (whose location is the caller's)
+            const bool writtenHere =
+                domain && domain->getFilename() == decl->getFilename();
+            if (inLibrary && writtenHere &&
+                domain->getNodeType() == AST::Entity &&
+                decl->getEntityType() != "_domainDefinition") {
+              const std::string name = ASTQuery::getNodeName(domain);
+              if (ASTQuery::findDomainDeclaration(name, tree)) {
+                LangError error;
+                error.type = LangError::NamedDomainInLibrary;
+                domain->copyLocationTo(error);
+                error.errorTokens = {decl->getName(), name};
+                LOG_ERROR() << error.getErrorText() << std::endl;
+                resolved = false;
+              }
+            }
+            for (const auto &property : decl->getProperties()) {
+              auto value = property ? property->getValue() : nullptr;
+              if (value && value->getNodeType() == AST::List) {
+                for (const auto &child : value->getChildren()) {
+                  checkNamedDomains(child);
+                }
+              }
+            }
+          };
+      for (const auto &child : tree->getChildren()) {
+        checkNamedDomains(child);
+      }
+    }
     // Lossy conversions are shown by --report-conversions
     for (const auto &warning : validator.getWarnings()) {
       if (warning.type != LangError::LossyConversion && !skip(warning)) {

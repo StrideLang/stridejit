@@ -1919,6 +1919,7 @@ void processArgGroup(
 
     if (!value) {
       LOG_ERROR() << "Can't process argument at index " << i << std::endl;
+      ++state.compileErrors; // the call can't be built
       return;
     }
 
@@ -1951,6 +1952,7 @@ void processArgGroup(
         if (!newArg) {
           LOG_ERROR() << "Can't process argument: "
                       << std::string(value->getName()) << std::endl;
+          ++state.compileErrors; // the call can't be built
           return;
         }
         CallArgs.push_back(
@@ -2126,6 +2128,7 @@ void processArgGroup(
       if (!newArgVal) {
         LOG_ERROR() << "Can't process argument: "
                     << std::string(value->getName()) << std::endl;
+        ++state.compileErrors; // the call can't be built
         return;
       }
       CallArgs.push_back({std::move(newArgVal), type});

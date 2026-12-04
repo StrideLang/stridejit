@@ -3248,18 +3248,21 @@ void StrideGenerator::collectInputArgs(
         } else {
           LOG_ERROR() << "ERROR: exprs is empty when collecting function input argument"
                       << std::endl;
+          ++state.compileErrors; // the call can't be built
         }
       }
     } else if (auto prevList = std::dynamic_pointer_cast<ListNode>(input)) {
       if (exprs.empty()) {
         LOG_ERROR() << "ERROR: exprs is empty when collecting list input arguments"
                     << std::endl;
+        ++state.compileErrors; // the call can't be built
         return;
       }
       auto *v = dynamic_cast<ListExprAST *>(exprs.back().get());
       if (!v) {
         LOG_ERROR() << "ERROR: exprs.back() is not a ListExprAST"
                     << std::endl;
+        ++state.compileErrors; // the call can't be built
         return;
       }
       auto listNodes = prevList->getChildren();
