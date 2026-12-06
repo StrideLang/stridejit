@@ -62,7 +62,7 @@ struct StrideStringView {
 // NOTE: aggregates are never passed or returned by value across the
 // JIT <-> C++ boundary (calling conventions for them differ per platform and
 // compiler, e.g. MSVC/Win64 uses hidden references, SysV splits into
-// registers). Use the pointer-based __stride_jit_string_* entry points.
+// registers). Use the pointer-based __stride_rt_string_* entry points.
 static_assert(std::is_standard_layout<StrideStringView>::value,
               "StrideStringView must be standard-layout to mirror the LLVM "
               "{ptr, i32} String");
@@ -130,80 +130,80 @@ STRIDE_EXPORT void stride_runtime_set_writer(StrideRuntimeWriter writer,
 // capacity bytes (cut off there, with status Truncated) and points it at
 // them. Called after every write to a String variable.
 STRIDE_EXPORT stride_status_t
-__stride_jit_string_store(strd::StrideStringView *slot, char *buffer,
+__stride_rt_string_store(strd::StrideStringView *slot, char *buffer,
                           int32_t capacity);
 STRIDE_EXPORT void
-__stride_jit_string_substring(const strd::StrideStringView *src, int32_t start,
+__stride_rt_string_substring(const strd::StrideStringView *src, int32_t start,
                               int32_t len, strd::StrideStringView *out);
-STRIDE_EXPORT void __stride_jit_string_trim(const strd::StrideStringView *src,
+STRIDE_EXPORT void __stride_rt_string_trim(const strd::StrideStringView *src,
                                             const strd::StrideStringView *chars,
                                             strd::StrideStringView *out);
 STRIDE_EXPORT void
-__stride_jit_string_trim_left(const strd::StrideStringView *src,
+__stride_rt_string_trim_left(const strd::StrideStringView *src,
                               const strd::StrideStringView *chars,
                               strd::StrideStringView *out);
 STRIDE_EXPORT void
-__stride_jit_string_trim_right(const strd::StrideStringView *src,
+__stride_rt_string_trim_right(const strd::StrideStringView *src,
                                const strd::StrideStringView *chars,
                                strd::StrideStringView *out);
 STRIDE_EXPORT int32_t
-__stride_jit_string_find(const strd::StrideStringView *haystack,
+__stride_rt_string_find(const strd::StrideStringView *haystack,
                          const strd::StrideStringView *needle, int32_t start);
 STRIDE_EXPORT int32_t
-__stride_jit_string_find_last(const strd::StrideStringView *haystack,
+__stride_rt_string_find_last(const strd::StrideStringView *haystack,
                               const strd::StrideStringView *needle);
 STRIDE_EXPORT bool
-__stride_jit_string_contains(const strd::StrideStringView *haystack,
+__stride_rt_string_contains(const strd::StrideStringView *haystack,
                              const strd::StrideStringView *needle);
 STRIDE_EXPORT bool
-__stride_jit_string_starts_with(const strd::StrideStringView *str,
+__stride_rt_string_starts_with(const strd::StrideStringView *str,
                                 const strd::StrideStringView *prefix);
 STRIDE_EXPORT bool
-__stride_jit_string_ends_with(const strd::StrideStringView *str,
+__stride_rt_string_ends_with(const strd::StrideStringView *str,
                               const strd::StrideStringView *suffix);
-STRIDE_EXPORT bool __stride_jit_string_equal(const strd::StrideStringView *a,
+STRIDE_EXPORT bool __stride_rt_string_equal(const strd::StrideStringView *a,
                                              const strd::StrideStringView *b);
-STRIDE_EXPORT int32_t __stride_jit_string_compare(
+STRIDE_EXPORT int32_t __stride_rt_string_compare(
     const strd::StrideStringView *a, const strd::StrideStringView *b);
 STRIDE_EXPORT int32_t
-__stride_jit_string_length(const strd::StrideStringView *str);
+__stride_rt_string_length(const strd::StrideStringView *str);
 STRIDE_EXPORT bool
-__stride_jit_string_is_empty(const strd::StrideStringView *str);
+__stride_rt_string_is_empty(const strd::StrideStringView *str);
 // status (may be null): Invalid when there is no number, OutOfRange when it
 // does not fit.
 STRIDE_EXPORT int32_t
-__stride_jit_string_parse_int(const strd::StrideStringView *str,
+__stride_rt_string_parse_int(const strd::StrideStringView *str,
                               int32_t defaultVal, stride_status_t *status);
 STRIDE_EXPORT double
-__stride_jit_string_parse_real(const strd::StrideStringView *str,
+__stride_rt_string_parse_real(const strd::StrideStringView *str,
                                double defaultVal, stride_status_t *status);
 STRIDE_EXPORT void
-__stride_jit_string_println(const strd::StrideStringView *str);
-STRIDE_EXPORT void __stride_jit_string_print(const strd::StrideStringView *str);
-STRIDE_EXPORT void __stride_jit_string_tokenize(
+__stride_rt_string_println(const strd::StrideStringView *str);
+STRIDE_EXPORT void __stride_rt_string_print(const strd::StrideStringView *str);
+STRIDE_EXPORT void __stride_rt_string_tokenize(
     const strd::StrideStringView *src, const strd::StrideStringView *delim,
     strd::StrideStringView *outTokens, int32_t maxTokens, int32_t *outCount,
     bool *outOverflow);
 STRIDE_EXPORT void
-__stride_jit_string_token_at(const strd::StrideStringView *src,
+__stride_rt_string_token_at(const strd::StrideStringView *src,
                              const strd::StrideStringView *delim, int32_t index,
                              strd::StrideStringView *out);
-STRIDE_EXPORT int32_t __stride_jit_string_token_count(
+STRIDE_EXPORT int32_t __stride_rt_string_token_count(
     const strd::StrideStringView *src, const strd::StrideStringView *delim);
 // Concat, Repeat and Format write the result's characters into scratch
 // (capacity bytes, from the caller; the compiler reserves it on the calling
 // function's stack) and cut the result off there, with status Truncated.
 // *out points into scratch.
 STRIDE_EXPORT stride_status_t
-__stride_jit_string_concat_n(const strd::StrideStringView *views, int32_t count,
+__stride_rt_string_concat_n(const strd::StrideStringView *views, int32_t count,
                              char *scratch, int32_t capacity,
                              strd::StrideStringView *out);
 STRIDE_EXPORT stride_status_t
-__stride_jit_string_repeat(const strd::StrideStringView *str, int32_t count,
+__stride_rt_string_repeat(const strd::StrideStringView *str, int32_t count,
                            char *scratch, int32_t capacity,
                            strd::StrideStringView *out);
 STRIDE_EXPORT stride_status_t
-__stride_jit_string_format(const strd::StrideStringView *fmt,
+__stride_rt_string_format(const strd::StrideStringView *fmt,
                            const strd::StrideFormatArg *args, int32_t count,
                            char *scratch, int32_t capacity,
                            strd::StrideStringView *out);

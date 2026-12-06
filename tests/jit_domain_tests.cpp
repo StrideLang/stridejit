@@ -562,12 +562,12 @@ TEST(JITDomainTest, DomainTable) {
   ASSERT_NE(timer, nullptr);
   ASSERT_NE(loop, nullptr);
 
-  EXPECT_DOUBLE_EQ(timer->rate, 1000.0);
+  EXPECT_DOUBLE_EQ(timer->default_rate, 1000.0);
   EXPECT_EQ(timer->execution, STRIDE_EXECUTION_THREAD);
   EXPECT_EQ(timer->parent, nullptr);
   EXPECT_EQ(timer->driver, nullptr);
   EXPECT_EQ(timer->state_size, strenv.getStateAllocSize("TableTimer"));
-  EXPECT_DOUBLE_EQ(loop->rate, 0.0);
+  EXPECT_DOUBLE_EQ(loop->default_rate, 0.0);
   EXPECT_EQ(loop->execution, STRIDE_EXECUTION_COOPERATIVE);
   ASSERT_NE(timer->init, nullptr);
   ASSERT_NE(timer->process, nullptr);
@@ -621,6 +621,52 @@ TEST(JITDomainTest, NoDomainTableByDefault) {
   uint32_t count = 99;
   EXPECT_EQ(strenv.domainTable(&count), nullptr);
   EXPECT_EQ(count, 0u);
+}
+
+// The Desktop timer domain's rate is a runtime setting: an oscillator's phase
+// step comes from the rate the runtime writes, not the compiled 1000 Hz.
+TEST(JITDomainTest, RuntimeRate) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "domain_runtime_rate.stride"));
+  ASSERT_TRUE(strenv.emitDomainTable());
+  EXPECT_NE(strenv.programManifest().find("\"rateSetting\": \"_TimerRate\""),
+            std::string::npos);
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 0;
+  const StrideDomainInfo *table = strenv.domainTable(&count);
+  ASSERT_NE(table, nullptr);
+  const StrideDomainInfo *timer = nullptr;
+  for (uint32_t i = 0; i < count; ++i) {
+    if (std::string(table[i].name) == "DesktopTimerDomain") {
+      timer = &table[i];
+    }
+  }
+  ASSERT_NE(timer, nullptr);
+  ASSERT_NE(timer->rate_setting, nullptr);
+  EXPECT_STREQ(timer->rate_setting, "_TimerRate");
+  ASSERT_NE(timer->rate_variable, nullptr);
+  EXPECT_DOUBLE_EQ(*timer->rate_variable, 1000.0);
+
+  std::shared_ptr<void> state;
+  if (timer->state_size) {
+    state = strenv.allocateSharedState("DesktopTimerDomain");
+  }
+  auto *out = strenv.getGlobal<double>("Out");
+  ASSERT_NE(out, nullptr);
+  const double twoPi = 6.283185307179586;
+
+  timer->init(state.get());
+  timer->process(state.get()); // sin(0)
+  timer->process(state.get()); // sin(one step)
+  EXPECT_NEAR(*out, std::sin(twoPi / 1000.0), 1e-9);
+
+  // As the runtime does on DomainStart: the new rate, then reset
+  *timer->rate_variable = 2000.0;
+  timer->reset(state.get());
+  timer->process(state.get());
+  timer->process(state.get());
+  EXPECT_NEAR(*out, std::sin(twoPi / 2000.0), 1e-9);
 }
 
 } // namespace

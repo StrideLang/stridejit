@@ -3,7 +3,7 @@
  *
  * Plain C99 so the same file builds for the desktop JIT and for
  * microcontrollers (AVR: avr-gcc and avr-libc). Compiled Stride code calls the
- * __stride_jit_string_* entry points below; strings always cross the call
+ * __stride_rt_string_* entry points below; strings always cross the call
  * by pointer, and string results come back through a trailing out pointer, so
  * there is no by-value struct ABI to agree on.
  *
@@ -332,7 +332,7 @@ static const StrideString *delimiter(const StrideString *delim) {
  * String variable, so the value no longer depends on where it came from: a
  * literal, the caller's scratch or the host. The source may lie in buffer itself
  * (e.g. a Substring of the same String). */
-STRIDE_EXPORT stride_status_t __stride_jit_string_store(StrideString *slot,
+STRIDE_EXPORT stride_status_t __stride_rt_string_store(StrideString *slot,
                                                         char *buffer,
                                                         int32_t capacity) {
   if (!slot || !buffer || capacity < 0) {
@@ -352,7 +352,7 @@ STRIDE_EXPORT stride_status_t __stride_jit_string_store(StrideString *slot,
   return status;
 }
 
-STRIDE_EXPORT void __stride_jit_string_substring(const StrideString *src,
+STRIDE_EXPORT void __stride_rt_string_substring(const StrideString *src,
                                                  int32_t start, int32_t len,
                                                  StrideString *out) {
   if (!out) {
@@ -367,7 +367,7 @@ STRIDE_EXPORT void __stride_jit_string_substring(const StrideString *src,
                      (len < 0 || len > available) ? available : len);
 }
 
-STRIDE_EXPORT void __stride_jit_string_trim_left(const StrideString *src,
+STRIDE_EXPORT void __stride_rt_string_trim_left(const StrideString *src,
                                                  const StrideString *chars,
                                                  StrideString *out) {
   if (!out) {
@@ -385,7 +385,7 @@ STRIDE_EXPORT void __stride_jit_string_trim_left(const StrideString *src,
   *out = make_string(src->data + start, src->length - start);
 }
 
-STRIDE_EXPORT void __stride_jit_string_trim_right(const StrideString *src,
+STRIDE_EXPORT void __stride_rt_string_trim_right(const StrideString *src,
                                                   const StrideString *chars,
                                                   StrideString *out) {
   if (!out) {
@@ -403,28 +403,28 @@ STRIDE_EXPORT void __stride_jit_string_trim_right(const StrideString *src,
   *out = make_string(src->data, end);
 }
 
-STRIDE_EXPORT void __stride_jit_string_trim(const StrideString *src,
+STRIDE_EXPORT void __stride_rt_string_trim(const StrideString *src,
                                             const StrideString *chars,
                                             StrideString *out) {
   if (!out) {
     return;
   }
   StrideString left;
-  __stride_jit_string_trim_left(src, chars, &left);
+  __stride_rt_string_trim_left(src, chars, &left);
   if (is_empty(&left)) {
     *out = left.data ? make_string(left.data, 0) : kNull;
     return;
   }
-  __stride_jit_string_trim_right(&left, chars, out);
+  __stride_rt_string_trim_right(&left, chars, out);
 }
 
-STRIDE_EXPORT int32_t __stride_jit_string_find(const StrideString *haystack,
+STRIDE_EXPORT int32_t __stride_rt_string_find(const StrideString *haystack,
                                                const StrideString *needle,
                                                int32_t start) {
   return find_from(haystack, needle, start);
 }
 
-STRIDE_EXPORT int32_t __stride_jit_string_find_last(
+STRIDE_EXPORT int32_t __stride_rt_string_find_last(
     const StrideString *haystack, const StrideString *needle) {
   if (is_empty(haystack) || is_empty(needle) ||
       needle->length > haystack->length) {
@@ -439,12 +439,12 @@ STRIDE_EXPORT int32_t __stride_jit_string_find_last(
   return -1;
 }
 
-STRIDE_EXPORT bool __stride_jit_string_contains(const StrideString *haystack,
+STRIDE_EXPORT bool __stride_rt_string_contains(const StrideString *haystack,
                                                 const StrideString *needle) {
   return find_from(haystack, needle, 0) >= 0;
 }
 
-STRIDE_EXPORT bool __stride_jit_string_starts_with(const StrideString *str,
+STRIDE_EXPORT bool __stride_rt_string_starts_with(const StrideString *str,
                                                    const StrideString *prefix) {
   if (!str || !prefix || !str->data || !prefix->data ||
       prefix->length > str->length) {
@@ -453,7 +453,7 @@ STRIDE_EXPORT bool __stride_jit_string_starts_with(const StrideString *str,
   return memcmp(str->data, prefix->data, (size_t)prefix->length) == 0;
 }
 
-STRIDE_EXPORT bool __stride_jit_string_ends_with(const StrideString *str,
+STRIDE_EXPORT bool __stride_rt_string_ends_with(const StrideString *str,
                                                  const StrideString *suffix) {
   if (!str || !suffix || !str->data || !suffix->data ||
       suffix->length > str->length) {
@@ -463,7 +463,7 @@ STRIDE_EXPORT bool __stride_jit_string_ends_with(const StrideString *str,
                 (size_t)suffix->length) == 0;
 }
 
-STRIDE_EXPORT bool __stride_jit_string_equal(const StrideString *a,
+STRIDE_EXPORT bool __stride_rt_string_equal(const StrideString *a,
                                              const StrideString *b) {
   if (!a || !b) {
     return a == b;
@@ -480,7 +480,7 @@ STRIDE_EXPORT bool __stride_jit_string_equal(const StrideString *a,
   return memcmp(a->data, b->data, (size_t)a->length) == 0;
 }
 
-STRIDE_EXPORT int32_t __stride_jit_string_compare(const StrideString *a,
+STRIDE_EXPORT int32_t __stride_rt_string_compare(const StrideString *a,
                                                   const StrideString *b) {
   if (!a && !b) {
     return 0;
@@ -504,11 +504,11 @@ STRIDE_EXPORT int32_t __stride_jit_string_compare(const StrideString *a,
   return 0;
 }
 
-STRIDE_EXPORT int32_t __stride_jit_string_length(const StrideString *str) {
+STRIDE_EXPORT int32_t __stride_rt_string_length(const StrideString *str) {
   return (!str || !str->data || str->length < 0) ? 0 : str->length;
 }
 
-STRIDE_EXPORT bool __stride_jit_string_is_empty(const StrideString *str) {
+STRIDE_EXPORT bool __stride_rt_string_is_empty(const StrideString *str) {
   return is_empty(str);
 }
 
@@ -522,7 +522,7 @@ static void set_status(stride_status_t *status, stride_status_t value) {
  * digits is ignored. Returns defaultVal, with status Invalid, when there are
  * no digits, and with status OutOfRange when the number does not fit in 32
  * bits. */
-STRIDE_EXPORT int32_t __stride_jit_string_parse_int(const StrideString *str,
+STRIDE_EXPORT int32_t __stride_rt_string_parse_int(const StrideString *str,
                                                     int32_t defaultVal,
                                                     stride_status_t *status) {
   set_status(status, STRIDE_STATUS_OK);
@@ -571,7 +571,7 @@ STRIDE_EXPORT int32_t __stride_jit_string_parse_int(const StrideString *str,
 /* Leading whitespace, then a number as strtod reads it with '.' as the
  * decimal separator; anything after it is ignored. Returns defaultVal with
  * status Invalid when there is no number. */
-STRIDE_EXPORT stride_real_t __stride_jit_string_parse_real(
+STRIDE_EXPORT stride_real_t __stride_rt_string_parse_real(
     const StrideString *str, stride_real_t defaultVal,
     stride_status_t *status) {
   set_status(status, STRIDE_STATUS_OK);
@@ -595,14 +595,14 @@ STRIDE_EXPORT stride_real_t __stride_jit_string_parse_real(
   return value;
 }
 
-STRIDE_EXPORT void __stride_jit_string_print(const StrideString *str) {
+STRIDE_EXPORT void __stride_rt_string_print(const StrideString *str) {
   if (is_empty(str)) {
     return;
   }
   s_writer(s_writerContext, str->data, str->length, false);
 }
 
-STRIDE_EXPORT void __stride_jit_string_println(const StrideString *str) {
+STRIDE_EXPORT void __stride_rt_string_println(const StrideString *str) {
   if (is_empty(str)) {
     s_writer(s_writerContext, "", 0, true);
     return;
@@ -659,7 +659,7 @@ static bool tokenize_visit(void *context, int32_t index,
   return true;
 }
 
-STRIDE_EXPORT void __stride_jit_string_tokenize(
+STRIDE_EXPORT void __stride_rt_string_tokenize(
     const StrideString *src, const StrideString *delim,
     StrideString *outTokens, int32_t maxTokens, int32_t *outCount,
     bool *outOverflow) {
@@ -688,7 +688,7 @@ static bool token_at_visit(void *context, int32_t index,
   return true;
 }
 
-STRIDE_EXPORT void __stride_jit_string_token_at(const StrideString *src,
+STRIDE_EXPORT void __stride_rt_string_token_at(const StrideString *src,
                                                 const StrideString *delim,
                                                 int32_t index,
                                                 StrideString *out) {
@@ -703,12 +703,12 @@ STRIDE_EXPORT void __stride_jit_string_token_at(const StrideString *src,
   for_each_token(src, delim, token_at_visit, &context);
 }
 
-STRIDE_EXPORT int32_t __stride_jit_string_token_count(
+STRIDE_EXPORT int32_t __stride_rt_string_token_count(
     const StrideString *src, const StrideString *delim) {
   return for_each_token(src, delim, NULL, NULL);
 }
 
-STRIDE_EXPORT stride_status_t __stride_jit_string_concat_n(const StrideString *views,
+STRIDE_EXPORT stride_status_t __stride_rt_string_concat_n(const StrideString *views,
                                                 int32_t count, char *scratch,
                                                 int32_t capacity,
                                                 StrideString *out) {
@@ -749,7 +749,7 @@ STRIDE_EXPORT stride_status_t __stride_jit_string_concat_n(const StrideString *v
   return written < total ? STRIDE_STATUS_TRUNCATED : STRIDE_STATUS_OK;
 }
 
-STRIDE_EXPORT stride_status_t __stride_jit_string_repeat(const StrideString *str,
+STRIDE_EXPORT stride_status_t __stride_rt_string_repeat(const StrideString *str,
                                               int32_t count, char *scratch,
                                               int32_t capacity,
                                               StrideString *out) {
@@ -813,7 +813,7 @@ static void append_padding(FormatOutput *o, int count) {
  * b (Switch as true/false), d (Switch as 1/0). {{ and }} are literal braces.
  * A value is padded to at most 64 characters. The result is cut off at
  * capacity, the size of scratch. */
-STRIDE_EXPORT stride_status_t __stride_jit_string_format(const StrideString *fmt,
+STRIDE_EXPORT stride_status_t __stride_rt_string_format(const StrideString *fmt,
                                               const StrideFormatArg *args,
                                               int32_t count, char *scratch,
                                               int32_t capacity,

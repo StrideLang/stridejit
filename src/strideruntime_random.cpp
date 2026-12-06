@@ -10,7 +10,7 @@ bool hasSource = false;
 
 extern "C" {
 
-STRIDE_EXPORT int32_t __stride_jit_random_int(int32_t min, int32_t max) {
+STRIDE_EXPORT int32_t __stride_rt_random_int(int32_t min, int32_t max) {
   if (max < min) {
     int32_t swap = min;
     min = max;

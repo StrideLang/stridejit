@@ -284,6 +284,7 @@ public:
     std::string parent;  // empty at the top
     std::string driver;  // empty: the host steps it
     double rate{-1.0};   // -1 one-shot, 0 continuous, NaN no rate
+    std::string rateSetting; // a runtime rate's resourceConfiguration
     int execution{0};    // _DomainExecution
     uint64_t stateSize{0};
     uint64_t stateAlign{1};

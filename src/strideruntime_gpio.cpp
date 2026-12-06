@@ -23,7 +23,7 @@ const std::vector<GpioSimWrite> &gpioSimWrites() { return s_writes; }
 
 extern "C" {
 
-STRIDE_EXPORT void __stride_jit_gpio_write(bool level, uint32_t set,
+STRIDE_EXPORT void __stride_rt_gpio_write(bool level, uint32_t set,
                                            uint32_t clear, uint32_t setMask,
                                            uint32_t clearMask, bool rmw) {
   std::lock_guard<std::mutex> lock(s_mutex);
@@ -36,13 +36,13 @@ STRIDE_EXPORT void __stride_jit_gpio_write(bool level, uint32_t set,
   }
 }
 
-STRIDE_EXPORT bool __stride_jit_gpio_read(uint32_t address, uint32_t mask) {
+STRIDE_EXPORT bool __stride_rt_gpio_read(uint32_t address, uint32_t mask) {
   std::lock_guard<std::mutex> lock(s_mutex);
   auto it = s_registers.find(address);
   return it != s_registers.end() && (it->second & mask) != 0;
 }
 
-STRIDE_EXPORT void __stride_jit_gpio_modify(uint32_t address, uint32_t clearMask,
+STRIDE_EXPORT void __stride_rt_gpio_modify(uint32_t address, uint32_t clearMask,
                                             uint32_t setBits, bool rmw) {
   std::lock_guard<std::mutex> lock(s_mutex);
   if (rmw) {
@@ -53,18 +53,18 @@ STRIDE_EXPORT void __stride_jit_gpio_modify(uint32_t address, uint32_t clearMask
   }
 }
 
-STRIDE_EXPORT uint32_t __stride_jit_gpio_peek(uint32_t address) {
+STRIDE_EXPORT uint32_t __stride_rt_gpio_peek(uint32_t address) {
   std::lock_guard<std::mutex> lock(s_mutex);
   auto it = s_registers.find(address);
   return it == s_registers.end() ? 0 : it->second;
 }
 
-STRIDE_EXPORT void __stride_jit_gpio_poke(uint32_t address, uint32_t value) {
+STRIDE_EXPORT void __stride_rt_gpio_poke(uint32_t address, uint32_t value) {
   std::lock_guard<std::mutex> lock(s_mutex);
   s_registers[address] = value;
 }
 
-STRIDE_EXPORT void __stride_jit_gpio_reset(void) {
+STRIDE_EXPORT void __stride_rt_gpio_reset(void) {
   std::lock_guard<std::mutex> lock(s_mutex);
   s_registers.clear();
   s_writes.clear();

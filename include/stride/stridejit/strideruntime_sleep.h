@@ -10,10 +10,10 @@ extern "C" {
 #endif
 
 // Suspends the calling thread for `seconds` seconds (no-op if <= 0).
-STRIDE_EXPORT void __stride_jit_sleep(double seconds);
+STRIDE_EXPORT void __stride_rt_sleep(double seconds);
 
 // Checks and decrements a subdomain sleep tick counter; returns true when awake.
-STRIDE_EXPORT bool __stride_jit_sleep_tick_ready(int64_t *remainingTicks);
+STRIDE_EXPORT bool __stride_rt_sleep_tick_ready(int64_t *remainingTicks);
 
 #ifdef __cplusplus
 }

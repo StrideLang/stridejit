@@ -869,9 +869,9 @@ TEST(HostFunctionTest, BuiltinsAreChecked) {
   strd::StrideEnvironment env;
   ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "StringsTest.stride"));
   ASSERT_TRUE(env.compileInMemory());
-  EXPECT_TRUE(env.hostFunctions().count("__stride_jit_string_store"));
+  EXPECT_TRUE(env.hostFunctions().count("__stride_rt_string_store"));
   for (const auto &name : env.uncheckedHostFunctions()) {
-    EXPECT_NE(name.rfind("__stride_jit_", 0), 0u) << name;
+    EXPECT_NE(name.rfind("__stride_rt_", 0), 0u) << name;
   }
 }
 

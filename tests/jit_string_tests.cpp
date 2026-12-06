@@ -25,35 +25,35 @@ StrideStringView sv(const char *text) {
 }
 std::string substring(const char *text, int32_t start, int32_t len) {
   StrideStringView src = sv(text), out{};
-  __stride_jit_string_substring(&src, start, len, &out);
+  __stride_rt_string_substring(&src, start, len, &out);
   return out.toString();
 }
 std::string trim(const char *text, const char *chars) {
   StrideStringView src = sv(text), set = sv(chars), out{};
-  __stride_jit_string_trim(&src, &set, &out);
+  __stride_rt_string_trim(&src, &set, &out);
   return out.toString();
 }
 std::string tokenAt(const char *text, const char *delim, int32_t index) {
   StrideStringView src = sv(text), d = sv(delim), out{};
-  __stride_jit_string_token_at(&src, &d, index, &out);
+  __stride_rt_string_token_at(&src, &d, index, &out);
   return out.toString();
 }
 int32_t tokenCount(const char *text, const char *delim) {
   StrideStringView src = sv(text), d = sv(delim);
-  return __stride_jit_string_token_count(&src, &d);
+  return __stride_rt_string_token_count(&src, &d);
 }
 stride_status_t gParseStatus = STRIDE_STATUS_OK;
 int32_t parseInt(const char *text, int32_t defaultVal) {
   StrideStringView s = sv(text);
-  return __stride_jit_string_parse_int(&s, defaultVal, &gParseStatus);
+  return __stride_rt_string_parse_int(&s, defaultVal, &gParseStatus);
 }
 double parseReal(const char *text, double defaultVal) {
   StrideStringView s = sv(text);
-  return __stride_jit_string_parse_real(&s, defaultVal, &gParseStatus);
+  return __stride_rt_string_parse_real(&s, defaultVal, &gParseStatus);
 }
 std::string format(const char *tpl, std::vector<StrideFormatArg> args) {
   StrideStringView t = sv(tpl), out{};
-  __stride_jit_string_format(&t, args.data(),
+  __stride_rt_string_format(&t, args.data(),
                              static_cast<int32_t>(args.size()), gScratch, kScratchSize, &out);
   return out.toString();
 }
@@ -94,32 +94,32 @@ TEST(JITStringTest, RuntimeHelpersDirect) {
   EXPECT_EQ(trim("   ", " "), "");
 
   StrideStringView world = sv("World"), xyz = sv("XYZ");
-  EXPECT_EQ(__stride_jit_string_find(&src, &world, 0), 6);
-  EXPECT_EQ(__stride_jit_string_find(&src, &xyz, 0), -1);
-  EXPECT_EQ(__stride_jit_string_find(&src, &world, 7), -1);
+  EXPECT_EQ(__stride_rt_string_find(&src, &world, 0), 6);
+  EXPECT_EQ(__stride_rt_string_find(&src, &xyz, 0), -1);
+  EXPECT_EQ(__stride_rt_string_find(&src, &world, 7), -1);
 
   StrideStringView path = sv("/path/to/file.stride"), dot = sv(".");
-  EXPECT_EQ(__stride_jit_string_find_last(&path, &dot), 13);
+  EXPECT_EQ(__stride_rt_string_find_last(&path, &dot), 13);
 
   StrideStringView loWo = sv("lo Wo"), hello = sv("Hello");
-  EXPECT_TRUE(__stride_jit_string_contains(&src, &loWo));
-  EXPECT_FALSE(__stride_jit_string_contains(&src, &xyz));
-  EXPECT_TRUE(__stride_jit_string_starts_with(&src, &hello));
-  EXPECT_FALSE(__stride_jit_string_starts_with(&src, &world));
-  EXPECT_TRUE(__stride_jit_string_ends_with(&src, &world));
-  EXPECT_FALSE(__stride_jit_string_ends_with(&src, &hello));
+  EXPECT_TRUE(__stride_rt_string_contains(&src, &loWo));
+  EXPECT_FALSE(__stride_rt_string_contains(&src, &xyz));
+  EXPECT_TRUE(__stride_rt_string_starts_with(&src, &hello));
+  EXPECT_FALSE(__stride_rt_string_starts_with(&src, &world));
+  EXPECT_TRUE(__stride_rt_string_ends_with(&src, &world));
+  EXPECT_FALSE(__stride_rt_string_ends_with(&src, &hello));
 
   StrideStringView same = sv("Hello World"), abc = sv("abc"), def = sv("def");
-  EXPECT_TRUE(__stride_jit_string_equal(&src, &same));
-  EXPECT_FALSE(__stride_jit_string_equal(&src, &hello));
-  EXPECT_EQ(__stride_jit_string_compare(&src, &same), 0);
-  EXPECT_LT(__stride_jit_string_compare(&abc, &def), 0);
-  EXPECT_GT(__stride_jit_string_compare(&src, &hello), 0);
+  EXPECT_TRUE(__stride_rt_string_equal(&src, &same));
+  EXPECT_FALSE(__stride_rt_string_equal(&src, &hello));
+  EXPECT_EQ(__stride_rt_string_compare(&src, &same), 0);
+  EXPECT_LT(__stride_rt_string_compare(&abc, &def), 0);
+  EXPECT_GT(__stride_rt_string_compare(&src, &hello), 0);
 
   StrideStringView empty = sv("");
-  EXPECT_EQ(__stride_jit_string_length(&src), 11);
-  EXPECT_FALSE(__stride_jit_string_is_empty(&src));
-  EXPECT_TRUE(__stride_jit_string_is_empty(&empty));
+  EXPECT_EQ(__stride_rt_string_length(&src), 11);
+  EXPECT_FALSE(__stride_rt_string_is_empty(&src));
+  EXPECT_TRUE(__stride_rt_string_is_empty(&empty));
 
   EXPECT_EQ(tokenCount("one,two,three", ","), 3);
   EXPECT_EQ(tokenAt("one,two,three", ",", 0), "one");
@@ -133,9 +133,9 @@ TEST(JITStringTest, RuntimeHelpersDirect) {
   EXPECT_EQ(tokenCount("", ","), 0);
 
   StrideStringView abcRep = sv("abc"), rep{}, repZero{};
-  __stride_jit_string_repeat(&abcRep, 3, gScratch, kScratchSize, &rep);
+  __stride_rt_string_repeat(&abcRep, 3, gScratch, kScratchSize, &rep);
   EXPECT_EQ(rep.toString(), "abcabcabc");
-  __stride_jit_string_repeat(&abcRep, 0, gScratch, kScratchSize, &repZero);
+  __stride_rt_string_repeat(&abcRep, 0, gScratch, kScratchSize, &repZero);
   EXPECT_EQ(repZero.length, 0);
 }
 
@@ -143,39 +143,39 @@ TEST(JITStringTest, ResultsAreCutOffAtTheScratchSize) {
   StrideStringView parts[2] = {sv("Hello"), sv(" World")};
   char small[5];
   StrideStringView out{};
-  EXPECT_EQ(__stride_jit_string_concat_n(parts, 2, small, 5, &out),
+  EXPECT_EQ(__stride_rt_string_concat_n(parts, 2, small, 5, &out),
             STRIDE_STATUS_TRUNCATED);
   EXPECT_EQ(out.toString(), "Hello");
   EXPECT_EQ(out.data, small);
-  EXPECT_EQ(__stride_jit_string_concat_n(parts, 2, gScratch, kScratchSize, &out),
+  EXPECT_EQ(__stride_rt_string_concat_n(parts, 2, gScratch, kScratchSize, &out),
             STRIDE_STATUS_OK);
 
   StrideStringView star = sv("ab");
-  EXPECT_EQ(__stride_jit_string_repeat(&star, 10, small, 5, &out),
+  EXPECT_EQ(__stride_rt_string_repeat(&star, 10, small, 5, &out),
             STRIDE_STATUS_TRUNCATED);
   EXPECT_EQ(out.toString(), "ababa");
 
   StrideStringView tpl = sv("value {}");
   StrideFormatArg arg = intArg(12345);
-  EXPECT_EQ(__stride_jit_string_format(&tpl, &arg, 1, small, 5, &out),
+  EXPECT_EQ(__stride_rt_string_format(&tpl, &arg, 1, small, 5, &out),
             STRIDE_STATUS_TRUNCATED);
   EXPECT_EQ(out.toString(), "value");
-  EXPECT_EQ(__stride_jit_string_format(&tpl, &arg, 1, gScratch, kScratchSize,
+  EXPECT_EQ(__stride_rt_string_format(&tpl, &arg, 1, gScratch, kScratchSize,
                                        &out),
             STRIDE_STATUS_OK);
 
   // No scratch: an empty result, never a write
-  EXPECT_EQ(__stride_jit_string_concat_n(parts, 2, nullptr, 0, &out),
+  EXPECT_EQ(__stride_rt_string_concat_n(parts, 2, nullptr, 0, &out),
             STRIDE_STATUS_TRUNCATED);
   EXPECT_EQ(out.length, 0);
 
   // The store cuts off at the String's maxSize
   char chars[3];
   StrideStringView slot = sv("abcdef");
-  EXPECT_EQ(__stride_jit_string_store(&slot, chars, 3), STRIDE_STATUS_TRUNCATED);
+  EXPECT_EQ(__stride_rt_string_store(&slot, chars, 3), STRIDE_STATUS_TRUNCATED);
   EXPECT_EQ(slot.toString(), "abc");
   slot = sv("ab");
-  EXPECT_EQ(__stride_jit_string_store(&slot, chars, 3), STRIDE_STATUS_OK);
+  EXPECT_EQ(__stride_rt_string_store(&slot, chars, 3), STRIDE_STATUS_OK);
 }
 
 TEST(JITStringTest, ParseNumbers) {
@@ -196,7 +196,7 @@ TEST(JITStringTest, ParseNumbers) {
   EXPECT_EQ(parseInt("5", 99), 5);
   // A null status pointer is allowed
   StrideStringView five = sv("5");
-  EXPECT_EQ(__stride_jit_string_parse_int(&five, 0, nullptr), 5);
+  EXPECT_EQ(__stride_rt_string_parse_int(&five, 0, nullptr), 5);
 
   EXPECT_DOUBLE_EQ(parseReal("3.14159", 0.0), 3.14159);
   EXPECT_DOUBLE_EQ(parseReal(" -2.5e3", 0.0), -2500.0);
@@ -254,9 +254,9 @@ TEST(JITStringTest, PrintGoesToWriter) {
       },
       &captured);
   StrideStringView a = sv("abc"), b = sv("def");
-  __stride_jit_string_print(&a);
-  __stride_jit_string_println(&b);
-  __stride_jit_string_println(nullptr);
+  __stride_rt_string_print(&a);
+  __stride_rt_string_println(&b);
+  __stride_rt_string_println(nullptr);
   stride_runtime_set_writer(nullptr, nullptr);
   EXPECT_EQ(captured, "abcdef\n\n");
 }
@@ -268,7 +268,7 @@ TEST(JITStringTest, TokenizeWithOverflow) {
   int32_t count = 0;
   bool overflow = false;
 
-  __stride_jit_string_tokenize(&src, &delim, tokens, 3, &count, &overflow);
+  __stride_rt_string_tokenize(&src, &delim, tokens, 3, &count, &overflow);
   EXPECT_EQ(count, 5);
   EXPECT_TRUE(overflow);
   EXPECT_EQ(tokens[0].toString(), "alpha");
@@ -277,7 +277,7 @@ TEST(JITStringTest, TokenizeWithOverflow) {
 
   StrideStringView tokensFull[10];
   overflow = false;
-  __stride_jit_string_tokenize(&src, &delim, tokensFull, 10, &count,
+  __stride_rt_string_tokenize(&src, &delim, tokensFull, 10, &count,
                                &overflow);
   EXPECT_EQ(count, 5);
   EXPECT_FALSE(overflow);
@@ -293,7 +293,7 @@ TEST(JITStringTest, JITTokenizeAndConcatDirect) {
   StrideStringView b{"World!", 6};
   StrideStringView views2[2] = {a, b};
   StrideStringView cat{};
-  __stride_jit_string_concat_n(views2, 2, gScratch, kScratchSize, &cat);
+  __stride_rt_string_concat_n(views2, 2, gScratch, kScratchSize, &cat);
   EXPECT_EQ(cat.toString(), "Hello, World!");
 
   StrideStringView src{"one:two:three", 13};
@@ -301,7 +301,7 @@ TEST(JITStringTest, JITTokenizeAndConcatDirect) {
   StrideStringView tokens[4];
   int32_t count = 0;
   bool overflow = false;
-  __stride_jit_string_tokenize(&src, &delim, tokens, 4, &count, &overflow);
+  __stride_rt_string_tokenize(&src, &delim, tokens, 4, &count, &overflow);
   EXPECT_EQ(count, 3);
   EXPECT_FALSE(overflow);
   EXPECT_EQ(tokens[0].toString(), "one");
@@ -312,7 +312,7 @@ TEST(JITStringTest, JITTokenizeAndConcatDirect) {
   StrideStringView c{"!", 1};
   StrideStringView views3[3] = {a, b, c};
   StrideStringView cat3{};
-  __stride_jit_string_concat_n(views3, 3, gScratch, kScratchSize, &cat3);
+  __stride_rt_string_concat_n(views3, 3, gScratch, kScratchSize, &cat3);
   EXPECT_EQ(cat3.toString(), "Hello, World!!");
 
   // Concat N (7 items)
@@ -322,21 +322,21 @@ TEST(JITStringTest, JITTokenizeAndConcatDirect) {
       StrideStringView{"E", 1}, StrideStringView{"F", 1},
       StrideStringView{"G", 1}};
   StrideStringView cat7{};
-  __stride_jit_string_concat_n(views7, 7, gScratch, kScratchSize, &cat7);
+  __stride_rt_string_concat_n(views7, 7, gScratch, kScratchSize, &cat7);
   EXPECT_EQ(cat7.toString(), "ABCDEFG");
 
   // Repeat
   StrideStringView repOut{};
   StrideStringView star{"*", 1};
-  __stride_jit_string_repeat(&star, 5, gScratch, kScratchSize, &repOut);
+  __stride_rt_string_repeat(&star, 5, gScratch, kScratchSize, &repOut);
   EXPECT_EQ(repOut.toString(), "*****");
 
   // TokenAt & TokenCount
   StrideStringView tokAtOut{};
-  __stride_jit_string_token_at(&src, &delim, 1, &tokAtOut);
+  __stride_rt_string_token_at(&src, &delim, 1, &tokAtOut);
   EXPECT_EQ(tokAtOut.toString(), "two");
 
-  int32_t tokCnt = __stride_jit_string_token_count(&src, &delim);
+  int32_t tokCnt = __stride_rt_string_token_count(&src, &delim);
   EXPECT_EQ(tokCnt, 3);
 
   // Format direct
@@ -351,13 +351,13 @@ TEST(JITStringTest, JITTokenizeAndConcatDirect) {
   fmtArgs[3].typeTag = STRIDE_FMT_ARG_SWITCH;
   fmtArgs[3].intVal = 1;
   StrideStringView fmtOut{};
-  __stride_jit_string_format(&fmtTpl, fmtArgs, 4, gScratch, kScratchSize, &fmtOut);
+  __stride_rt_string_format(&fmtTpl, fmtArgs, 4, gScratch, kScratchSize, &fmtOut);
   EXPECT_EQ(fmtOut.toString(), "Player Hero: Score 0042, HP 98.6%, Alive on");
 
   StrideStringView fmtBoolTpl{"Bool: {:b}, Int: {:d}", 21};
   StrideFormatArg fmtBoolArgs[2] = {fmtArgs[3], fmtArgs[3]};
   StrideStringView fmtBoolOut{};
-  __stride_jit_string_format(&fmtBoolTpl, fmtBoolArgs, 2, gScratch, kScratchSize, &fmtBoolOut);
+  __stride_rt_string_format(&fmtBoolTpl, fmtBoolArgs, 2, gScratch, kScratchSize, &fmtBoolOut);
   EXPECT_EQ(fmtBoolOut.toString(), "Bool: true, Int: 1");
 }
 

@@ -893,13 +893,13 @@ void StrideCompiler::commitStringWrite(
                                         name + "_chars");
   }
 
-  llvm::Function *store = TheModule->getFunction("__stride_jit_string_store");
+  llvm::Function *store = TheModule->getFunction("__stride_rt_string_store");
   if (!store) {
     llvm::Type *ptrTy = llvm::PointerType::get(*TheContext, 0);
     store = llvm::Function::Create(
         llvm::FunctionType::get(llvm::Type::getInt8Ty(*TheContext),
                                 {ptrTy, ptrTy, i32Ty}, false),
-        llvm::Function::ExternalLinkage, "__stride_jit_string_store",
+        llvm::Function::ExternalLinkage, "__stride_rt_string_store",
         *TheModule);
   }
   llvm::Value *status = Builder->CreateCall(

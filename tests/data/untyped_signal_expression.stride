@@ -1,0 +1,9 @@
+# A signal without type: used in an expression is a Real
+_domainDefinition TestDomain {
+    framework: _DesktopFramework
+    rate: -1
+    domainFunctionCode: ''
+}
+
+signal Acc { default: 0.0 domain: TestDomain }
+Acc + 0.25 >> Acc;

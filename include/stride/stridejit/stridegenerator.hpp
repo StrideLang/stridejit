@@ -95,6 +95,15 @@ public:
   using GeneratedCode = std::map<std::string, DomainCode>;
 
   static void compile(ASTNode tree, ScopeStack &scope, StrideCompiler &state);
+  // A domain whose rate is a runtime setting (its rate names a
+  // resourceConfiguration with runtime: on): the setting's name, else empty
+  static std::string runtimeRateSetting(const std::string &domain,
+                                        const ASTNode &tree);
+  // __stride_rate_<Domain>, the rate such a domain runs at, made on first
+  // use with defaultRate
+  static llvm::GlobalVariable *domainRateVariable(const std::string &domain,
+                                                  double defaultRate,
+                                                  StrideCompiler &state);
   // <Domain>_load: runs the domain's onLoad streams once per program, the
   // first time it is called; <Domain>_init calls it first
   static void generateLoadFunction(const std::string &domainName,

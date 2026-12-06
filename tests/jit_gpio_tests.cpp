@@ -141,7 +141,7 @@ private:
   std::filesystem::path m_dir;
 };
 
-uint32_t reg(uint32_t address) { return __stride_jit_gpio_peek(address); }
+uint32_t reg(uint32_t address) { return __stride_rt_gpio_peek(address); }
 
 } // namespace
 
@@ -152,7 +152,7 @@ TEST(JITGpioTest, PortableProgramOnReadModifyWritePort) {
   project.write("SimRig.stride", kRigOnPortA);
   auto program = project.write("Blink.stride", kProgram);
 
-  __stride_jit_gpio_reset();
+  __stride_rt_gpio_reset();
   strd::StrideEnvironment strenv;
   ASSERT_TRUE(strenv.generateIr(program));
   ASSERT_TRUE(strenv.compileInMemory());
@@ -185,11 +185,11 @@ TEST(JITGpioTest, PortableProgramOnReadModifyWritePort) {
   void *loopArgs[] = {loopState.get()};
 
   // Button is active low: a low input is a press, which releases the relay
-  __stride_jit_gpio_poke(4100, 0x0);
+  __stride_rt_gpio_poke(4100, 0x0);
   strenv.invoke("DesktopTimerDomain_process", timerArgs);
   EXPECT_EQ(reg(4104) & 0x4u, 0x0u);  // released: direction bit cleared
   EXPECT_EQ(reg(4096) & 0x4u, 0x0u);  // open drain never drives high
-  __stride_jit_gpio_poke(4100, 0x1);
+  __stride_rt_gpio_poke(4100, 0x1);
   strenv.invoke("DesktopTimerDomain_process", timerArgs);
   EXPECT_EQ(reg(4104) & 0x4u, 0x4u);  // not pressed: driven low
 
@@ -208,7 +208,7 @@ TEST(JITGpioTest, SameProgramRewiredToSetClearPort) {
   project.write("SimRig.stride", kRigOnPortB);
   auto program = project.write("Blink.stride", kProgram);
 
-  __stride_jit_gpio_reset();
+  __stride_rt_gpio_reset();
   strd::StrideEnvironment strenv;
   ASSERT_TRUE(strenv.generateIr(program));
   ASSERT_TRUE(strenv.compileInMemory());

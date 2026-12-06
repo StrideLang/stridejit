@@ -2324,7 +2324,7 @@ static bool storeStateString(const StrideCompiler::StateStructInfo &info,
   } else if (!charsType->isArrayTy()) {
     return true;
   }
-  __stride_jit_string_store(
+  __stride_rt_string_store(
       view, chars, static_cast<int32_t>(charsType->getArrayNumElements()));
   return true;
 }
@@ -3556,36 +3556,36 @@ void StrideEnvironment::registerBuiltinHostFunctions() {
   registerHostFunction("cos", static_cast<double (*)(double)>(&std::cos));
   registerHostFunction("tan", static_cast<double (*)(double)>(&std::tan));
   registerHostFunction("__stride_Greater_d_dd", &__stride_Greater_d_dd);
-  registerHostFunction("__stride_jit_random_int", &__stride_jit_random_int);
-  registerHostFunction("__stride_jit_sleep", &__stride_jit_sleep);
-  registerHostFunction("__stride_jit_sleep_tick_ready", &__stride_jit_sleep_tick_ready);
-  registerHostFunction("__stride_jit_gpio_write", &__stride_jit_gpio_write);
-  registerHostFunction("__stride_jit_gpio_read", &__stride_jit_gpio_read);
-  registerHostFunction("__stride_jit_gpio_modify", &__stride_jit_gpio_modify);
-  registerHostFunction("__stride_jit_string_store", &__stride_jit_string_store);
-  registerHostFunction("__stride_jit_string_substring", &__stride_jit_string_substring);
-  registerHostFunction("__stride_jit_string_trim", &__stride_jit_string_trim);
-  registerHostFunction("__stride_jit_string_trim_left", &__stride_jit_string_trim_left);
-  registerHostFunction("__stride_jit_string_trim_right", &__stride_jit_string_trim_right);
-  registerHostFunction("__stride_jit_string_find", &__stride_jit_string_find);
-  registerHostFunction("__stride_jit_string_find_last", &__stride_jit_string_find_last);
-  registerHostFunction("__stride_jit_string_contains", &__stride_jit_string_contains);
-  registerHostFunction("__stride_jit_string_starts_with", &__stride_jit_string_starts_with);
-  registerHostFunction("__stride_jit_string_ends_with", &__stride_jit_string_ends_with);
-  registerHostFunction("__stride_jit_string_equal", &__stride_jit_string_equal);
-  registerHostFunction("__stride_jit_string_compare", &__stride_jit_string_compare);
-  registerHostFunction("__stride_jit_string_length", &__stride_jit_string_length);
-  registerHostFunction("__stride_jit_string_is_empty", &__stride_jit_string_is_empty);
-  registerHostFunction("__stride_jit_string_parse_int", &__stride_jit_string_parse_int);
-  registerHostFunction("__stride_jit_string_parse_real", &__stride_jit_string_parse_real);
-  registerHostFunction("__stride_jit_string_println", &__stride_jit_string_println);
-  registerHostFunction("__stride_jit_string_print", &__stride_jit_string_print);
-  registerHostFunction("__stride_jit_string_tokenize", &__stride_jit_string_tokenize);
-  registerHostFunction("__stride_jit_string_concat_n", &__stride_jit_string_concat_n);
-  registerHostFunction("__stride_jit_string_format", &__stride_jit_string_format);
-  registerHostFunction("__stride_jit_string_repeat", &__stride_jit_string_repeat);
-  registerHostFunction("__stride_jit_string_token_at", &__stride_jit_string_token_at);
-  registerHostFunction("__stride_jit_string_token_count", &__stride_jit_string_token_count);
+  registerHostFunction("__stride_rt_random_int", &__stride_rt_random_int);
+  registerHostFunction("__stride_rt_sleep", &__stride_rt_sleep);
+  registerHostFunction("__stride_rt_sleep_tick_ready", &__stride_rt_sleep_tick_ready);
+  registerHostFunction("__stride_rt_gpio_write", &__stride_rt_gpio_write);
+  registerHostFunction("__stride_rt_gpio_read", &__stride_rt_gpio_read);
+  registerHostFunction("__stride_rt_gpio_modify", &__stride_rt_gpio_modify);
+  registerHostFunction("__stride_rt_string_store", &__stride_rt_string_store);
+  registerHostFunction("__stride_rt_string_substring", &__stride_rt_string_substring);
+  registerHostFunction("__stride_rt_string_trim", &__stride_rt_string_trim);
+  registerHostFunction("__stride_rt_string_trim_left", &__stride_rt_string_trim_left);
+  registerHostFunction("__stride_rt_string_trim_right", &__stride_rt_string_trim_right);
+  registerHostFunction("__stride_rt_string_find", &__stride_rt_string_find);
+  registerHostFunction("__stride_rt_string_find_last", &__stride_rt_string_find_last);
+  registerHostFunction("__stride_rt_string_contains", &__stride_rt_string_contains);
+  registerHostFunction("__stride_rt_string_starts_with", &__stride_rt_string_starts_with);
+  registerHostFunction("__stride_rt_string_ends_with", &__stride_rt_string_ends_with);
+  registerHostFunction("__stride_rt_string_equal", &__stride_rt_string_equal);
+  registerHostFunction("__stride_rt_string_compare", &__stride_rt_string_compare);
+  registerHostFunction("__stride_rt_string_length", &__stride_rt_string_length);
+  registerHostFunction("__stride_rt_string_is_empty", &__stride_rt_string_is_empty);
+  registerHostFunction("__stride_rt_string_parse_int", &__stride_rt_string_parse_int);
+  registerHostFunction("__stride_rt_string_parse_real", &__stride_rt_string_parse_real);
+  registerHostFunction("__stride_rt_string_println", &__stride_rt_string_println);
+  registerHostFunction("__stride_rt_string_print", &__stride_rt_string_print);
+  registerHostFunction("__stride_rt_string_tokenize", &__stride_rt_string_tokenize);
+  registerHostFunction("__stride_rt_string_concat_n", &__stride_rt_string_concat_n);
+  registerHostFunction("__stride_rt_string_format", &__stride_rt_string_format);
+  registerHostFunction("__stride_rt_string_repeat", &__stride_rt_string_repeat);
+  registerHostFunction("__stride_rt_string_token_at", &__stride_rt_string_token_at);
+  registerHostFunction("__stride_rt_string_token_count", &__stride_rt_string_token_count);
 }
 
 bool StrideEnvironment::checkHostFunctions(const llvm::Module &module) {
@@ -4520,6 +4520,8 @@ StrideEnvironment::programDomains() const {
           std::static_pointer_cast<ValueNode>(driver)->getStringValue();
     }
     domain.rate = domainRateValue(decl);
+    domain.rateSetting =
+        StrideGenerator::runtimeRateSetting(name, mStrideEnv.m_tree);
     domain.execution = domainExecutionValue(decl);
     domain.stateSize = getStateAllocSize(name);
     domain.stateAlign = domain.stateSize ? getStateAlignment(name) : 1;
@@ -4550,7 +4552,7 @@ bool StrideEnvironment::emitDomainTable() {
   auto *infoTy = llvm::StructType::create(
       ctx,
       {ptrTy, ptrTy, ptrTy, f64, i32, i32, i32, ptrTy, ptrTy, ptrTy, ptrTy,
-       ptrTy},
+       ptrTy, ptrTy, ptrTy},
       "StrideDomainInfo");
   auto *nullPtr = llvm::ConstantPointerNull::get(ptrTy);
 
@@ -4592,6 +4594,16 @@ bool StrideEnvironment::emitDomainTable() {
 
   std::vector<llvm::Constant *> entries;
   for (const auto &domain : programDomains()) {
+    // A runtime rate: the variable the domain's code reads it from, made
+    // here when no code has used it yet
+    llvm::Constant *rateVariable = nullPtr;
+    if (!domain.rateSetting.empty() && mStrideEnv.typesMap.count("Real") &&
+        mStrideEnv.realType()->isDoubleTy()) {
+      rateVariable = llvm::ConstantExpr::getPointerCast(
+          StrideGenerator::domainRateVariable(domain.name, domain.rate,
+                                              mStrideEnv),
+          ptrTy);
+    }
     entries.push_back(llvm::ConstantStruct::get(
         infoTy,
         {cString(domain.name), cString(domain.parent), cString(domain.driver),
@@ -4601,7 +4613,9 @@ bool StrideEnvironment::emitDomainTable() {
          llvm::ConstantInt::get(i32, domain.stateAlign),
          thunk(domain.name, "_load"), thunk(domain.name, "_init"),
          thunk(domain.name, "_reset"), thunk(domain.name, "_process"),
-         thunk(domain.name, "_stop")}));
+         thunk(domain.name, "_stop"),
+         cString(rateVariable == nullPtr ? std::string() : domain.rateSetting),
+         rateVariable}));
   }
   auto *tableTy = llvm::ArrayType::get(infoTy, entries.size());
   auto *table = new llvm::GlobalVariable(
@@ -4674,7 +4688,10 @@ std::string StrideEnvironment::programManifest() const {
        << (domain.parent.empty() ? "null" : manifestJsonString(domain.parent))
        << ", \"driver\": "
        << (domain.driver.empty() ? "null" : manifestJsonString(domain.driver))
-       << ", \"rate\": " << manifestNumber(domain.rate)
+       << ", \"defaultRate\": " << manifestNumber(domain.rate)
+       << ", \"rateSetting\": "
+       << (domain.rateSetting.empty() ? "null"
+                                      : manifestJsonString(domain.rateSetting))
        << ", \"execution\": " << domain.execution
        << ", \"stateSize\": " << domain.stateSize
        << ", \"stateAlign\": " << domain.stateAlign << ", \"functions\": [";

@@ -556,3 +556,22 @@ TimerTop(clock: Clock rate: 1000 prescaler: TickPrescalers[TickPrescaler]) >> Ti
   EXPECT_EQ(ir.find("icmp sgt i16"), std::string::npos) << ir;
   EXPECT_NE(ir.find("icmp ule"), std::string::npos) << ir;
 }
+
+// A signal without type: used in an arithmetic expression is a Real. It was
+// reported as "Undeclared Symbol ''" (an output type with no name).
+TEST(JITTypeTest, UntypedSignalInExpressionIsReal) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "untyped_signal_expression.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto state = strenv.allocateSharedState("TestDomain");
+  ASSERT_NE(state.get(), nullptr);
+  void *args[] = {state.get()};
+  strenv.invoke("TestDomain_init", args);
+  strenv.invoke("TestDomain_process", args);
+  strenv.invoke("TestDomain_process", args);
+  auto acc = strenv.getStateVar<double>(state.get(), "Acc", std::nullopt,
+                                        "TestDomain");
+  ASSERT_TRUE(acc.has_value());
+  EXPECT_DOUBLE_EQ(*acc, 0.5);
+}

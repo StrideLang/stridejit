@@ -519,6 +519,24 @@ bool isCallable(const std::shared_ptr<DeclarationNode> &decl,
   return false;
 }
 
+// The rate of a domain whose rate is a runtime setting: a load of
+// __stride_rate_<Domain>, which the runtime sets before the domain starts.
+// Defined here with the compiled rate.
+struct DomainRateExprAST : public ExprAST {
+  std::string Domain;
+  double Default;
+  DomainRateExprAST(std::string domain, double defaultRate)
+      : Domain(std::move(domain)), Default(defaultRate) {}
+  std::pair<llvm::Value *, std::optional<llvm::Type *>>
+  codegen(StrideCompiler &state) override {
+    llvm::Type *realTy = state.realType();
+    auto *global = StrideGenerator::domainRateVariable(Domain, Default, state);
+    llvm::Value *value =
+        state.Builder->CreateLoad(realTy, global, "__rate_" + Domain);
+    return {value, realTy};
+  }
+};
+
 struct DirectFuncCallExprAST : public ExprAST {
   std::string FuncName;
   DirectFuncCallExprAST(std::string funcName)
@@ -602,18 +620,18 @@ buildSubdomainCallExpr(const ParentTickedSubdomain &sub,
 
   std::string sleepCounterName = "__stride_sleep_ticks_" + sub.childName;
   if (state.globalExists(sleepCounterName)) {
-    if (!state.getFunctionInModule("__stride_jit_sleep_tick_ready")) {
+    if (!state.getFunctionInModule("__stride_rt_sleep_tick_ready")) {
       llvm::Type *i1Ty = llvm::Type::getInt1Ty(*state.TheContext);
       llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
       llvm::Function::Create(
           llvm::FunctionType::get(i1Ty, {ptrTy}, false),
-          llvm::GlobalValue::ExternalLinkage, "__stride_jit_sleep_tick_ready",
+          llvm::GlobalValue::ExternalLinkage, "__stride_rt_sleep_tick_ready",
           state.TheModule.get());
     }
     std::vector<std::unique_ptr<ExprAST>> inArgs;
     inArgs.push_back(std::make_unique<VariableExprAST>(sleepCounterName));
     auto readyCall = std::make_unique<CallExprAST>(
-        "__stride_jit_sleep_tick_ready",
+        "__stride_rt_sleep_tick_ready",
         std::vector<std::unique_ptr<ExprAST>>{}, std::move(inArgs),
         std::vector<std::unique_ptr<ExprAST>>{},
         std::vector<std::unique_ptr<ExprAST>>{},
@@ -1745,6 +1763,55 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
       }
     }
   }
+}
+
+std::string StrideGenerator::runtimeRateSetting(const std::string &domain,
+                                                const ASTNode &tree) {
+  auto decl = ASTQuery::findDomainDeclaration(domain, tree);
+  auto rate = decl ? decl->getPropertyValue("rate") : nullptr;
+  if (!rate) {
+    return {};
+  }
+  // rate: _AudioDeviceRate is replaced by the constant's value, which keeps
+  // where it came from
+  std::shared_ptr<DeclarationNode> constant;
+  if (auto origin = rate->getCompilerProperty("resolvedFrom");
+      origin && origin->getNodeType() == AST::Declaration) {
+    constant = std::static_pointer_cast<DeclarationNode>(origin);
+  } else if (rate->getNodeType() == AST::Entity) {
+    constant = ASTQuery::findDeclarationByName(ASTQuery::getNodeName(rate), {},
+                                               tree);
+  }
+  if (!constant) {
+    return {};
+  }
+  std::shared_ptr<DeclarationNode> config = constant;
+  if (constant->getEntityType() != "resourceConfiguration") {
+    auto original = constant->getCompilerProperty("resourceConfiguration");
+    if (!original || original->getNodeType() != AST::Declaration) {
+      return {};
+    }
+    config = std::static_pointer_cast<DeclarationNode>(original);
+  }
+  auto runtime = config->getPropertyValue("runtime");
+  if (runtime && runtime->getNodeType() == AST::Switch &&
+      std::static_pointer_cast<ValueNode>(runtime)->getSwitchValue()) {
+    return config->getName();
+  }
+  return {};
+}
+
+llvm::GlobalVariable *
+StrideGenerator::domainRateVariable(const std::string &domain,
+                                    double defaultRate, StrideCompiler &state) {
+  const std::string name = "__stride_rate_" + domain;
+  if (auto *existing = state.TheModule->getGlobalVariable(name)) {
+    return existing;
+  }
+  llvm::Type *realTy = state.realType();
+  return new llvm::GlobalVariable(
+      *state.TheModule, realTy, false, llvm::GlobalValue::ExternalLinkage,
+      llvm::ConstantFP::get(realTy, defaultRate), name);
 }
 
 void StrideGenerator::generateLoadFunction(const std::string &domainName,
@@ -4127,7 +4194,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
           generated[sleepDomain].expr.push_back(std::move(assign));
         } else {
           generated[sleepDomain].expr.push_back(makeExtCall(
-              "__stride_jit_sleep", std::move(durExpr), state.realType()));
+              "__stride_rt_sleep", std::move(durExpr), state.realType()));
         }
         continue;
       }
@@ -4892,7 +4959,33 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                   PortPropArgs.push_back(
                       std::make_unique<MemberAccessAST>(callerRatePort, "rate"));
                 } else if (rate > 0) {
-                  PortPropArgs.push_back(std::make_unique<RealExprAST>(rate));
+                  // In a domain whose rate is a runtime setting, the rate
+                  // the domain runs at now, not the compiled one
+                  std::string rateDomain;
+                  for (const char *end : {"outputEntity", "inputEntity"}) {
+                    if (!rateDomain.empty() || !func) {
+                      break;
+                    }
+                    if (auto entity = func->getCompilerProperty(end)) {
+                      rateDomain = CodeAnalysis::getNodeDomainName(
+                          entity, innerScope, tree);
+                    }
+                  }
+                  if (rateDomain.empty() && func) {
+                    rateDomain =
+                        CodeAnalysis::getNodeDomainName(func, scope, tree);
+                  }
+                  if (auto pos = rateDomain.rfind("::");
+                      pos != std::string::npos) {
+                    rateDomain = rateDomain.substr(pos + 2);
+                  }
+                  if (!rateDomain.empty() &&
+                      !runtimeRateSetting(rateDomain, tree).empty()) {
+                    PortPropArgs.push_back(
+                        std::make_unique<DomainRateExprAST>(rateDomain, rate));
+                  } else {
+                    PortPropArgs.push_back(std::make_unique<RealExprAST>(rate));
+                  }
                 } else {
                   std::unique_ptr<ExprAST> dynRateExpr;
                   if (auto outEnt = func ? func->getCompilerProperty("outputEntity") : nullptr) {

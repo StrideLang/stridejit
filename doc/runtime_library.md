@@ -10,14 +10,14 @@ The runtime is plain C99 (`src/strideruntime_string.c`), so the same file builds
 
 Stride `platformModule`s generate code in one of two ways:
 1. **Inline LLVM IR (`llvm::` prefix)**: Arithmetic, comparisons, and bitwise operators (e.g., `Add`, `Multiply`, `Greater`) emit native LLVM instructions directly into the compiled function body and require no external library.
-2. **External Runtime Calls (`@` prefix)**: Higher-level operations in `Strings.stride` (e.g., `@__stride_jit_string_format`, `@__stride_jit_string_concat_n`) emit external function calls (`declare ... @__stride_jit_string_*`) resolved at link time from `StrideRuntime`.
+2. **External Runtime Calls (`@` prefix)**: Higher-level operations in `Strings.stride` (e.g., `@__stride_rt_string_format`, `@__stride_rt_string_concat_n`) emit external function calls (`declare ... @__stride_rt_string_*`) resolved at link time from `StrideRuntime`.
 
 ### Mode A: In-Memory JIT (`StrideEnvironment::compileInMemory`)
-`StrideJit` links `StrideRuntime` publicly (`target_link_libraries(StrideJit PUBLIC StrideRuntime ...)`), and `StrideEnvironment::compileInMemory()` automatically registers all `__stride_jit_string_*` symbols in the ORC `JITDylib`. No additional setup is required.
+`StrideJit` links `StrideRuntime` publicly (`target_link_libraries(StrideJit PUBLIC StrideRuntime ...)`), and `StrideEnvironment::compileInMemory()` automatically registers all `__stride_rt_string_*` symbols in the ORC `JITDylib`. No additional setup is required.
 
 ### Mode B: Ahead-of-Time (AOT) Object Emission (`emitObjectFile` / `emitCHeader`)
 When compiling a `.stride` file to a native object file (`.o` / `.obj`) and C header (`.h`):
-1. `StrideEnvironment::emitObjectFile("output.o")` writes the compiled machine code for the target architecture. Any string operations called by the Stride program appear as undefined external symbol references (`__stride_jit_string_*`) in `output.o`.
+1. `StrideEnvironment::emitObjectFile("output.o")` writes the compiled machine code for the target architecture. Any string operations called by the Stride program appear as undefined external symbol references (`__stride_rt_string_*`) in `output.o`.
 2. `StrideEnvironment::emitCHeader("output.h")` generates the public C header declaring `<Domain>_init`, `<Domain>_process`, and the `StrideStringView` struct.
 3. The final executable links `output.o` together with the `StrideRuntime` static library (`libStrideRuntime.a` on Linux/macOS or `StrideRuntime.lib` on Windows).
 
@@ -98,7 +98,7 @@ struct StrideFormatArg {
 ### Memory Model
 - **Zero-Copy Slicing**: Substring, trimming, and tokenization (`Substring`, `Trim`, `TrimLeft`, `TrimRight`, `TokenAt`, `Tokenize`) never allocate memory; they return a `StrideStringView` pointing directly into the source string buffer with adjusted `data` and `length`.
 - **Scratch from the caller**: Generative operations (`Concat`, `Repeat`, `Format`) write their characters into scratch space the caller passes with its size, and cut the result off there. The runtime has no buffers of its own, so it is safe from any thread or interrupt. The compiler reserves the scratch on the calling function's stack, sized when compiling from the platform module's `resultSize` (`sum`, `format`, `repeat`): results alive together in one stream get separate space, each stream reuses the space from its start, a result that goes straight into a String is capped at its `maxSize`, and a function that makes no such result has no scratch. Each domain (an ISR, a thread) runs its own function on its own stack, so each gets its own.
-- **String variables own their characters**: every String variable has a companion buffer of `maxSize` bytes (default 128), named `<name>__chars`. After each write the compiler calls `__stride_jit_string_store(slot, buffer, capacity)`, which copies the characters in (cut off at `maxSize`, overlap allowed) and points the view at them. So a stored String never depends on scratch, a literal or host memory, and `setStateVar` copies the same way. `getStateFields` reports each String's `charsOffset` and `capacity`. Strings never grow.
+- **String variables own their characters**: every String variable has a companion buffer of `maxSize` bytes (default 128), named `<name>__chars`. After each write the compiler calls `__stride_rt_string_store(slot, buffer, capacity)`, which copies the characters in (cut off at `maxSize`, overlap allowed) and points the view at them. So a stored String never depends on scratch, a literal or host memory, and `setStateVar` copies the same way. `getStateFields` reports each String's `charsOffset` and `capacity`. Strings never grow.
 - **Numbers ignore the host locale**: `Parse` and `Format` always use `.` as the decimal separator (`_strtod_l`/`_snprintf_l` on Windows, `strtod_l`/`uselocale` elsewhere), even when the host program has set a locale with a decimal comma.
 - **Status**: a function that cannot do what it was asked reports a `stride_status_t` (`stride_status.h`): `Ok` 0, `Truncated` 1, `Invalid` 2, `OutOfRange` 4, `Unavailable` 8, `Platform` 128, one bit each. It is returned when the result goes through the out pointer (`Concat`, `Repeat`, `Format`, the store) and written through a trailing status pointer when the return value is the result (`Parse`; the pointer may be null). Stride code never sees it: the compiler ORs it into the domain's status word `<Domain>_status` (a `UInt8` in the domain state, read as `RootDomain.status`, sticky until the program writes it, e.g. `0 >> RootDomain.status`) and stores it as the last write's code on the String it wrote (`<Name>_status`, read as `Title.status`; a call's status and its store's are ORed). A domain gets a word only when something in it can report a status: a String variable, or a call to a platform module with `status: on`. The library package `Status` names the codes.
 - **Output**: `Print` and `PrintLn` go to stdout unless the host calls `stride_runtime_set_writer(writer, context)` to receive them; on microcontrollers (`STRIDE_RT_NO_STDIO`) they go to `stride_rt_platform_write`, which the platform runtime provides.
@@ -108,55 +108,55 @@ struct StrideFormatArg {
 ## 4. Function Reference
 
 `StrideRuntime` exposes two sets of `extern "C"` functions:
-1. **`__stride_jit_string_*` (JIT / AOT Codegen ABI)**: Pointer-based ABI used by compiled Stride code. Struct inputs are passed by `const StrideStringView*` and struct outputs are written through a trailing `StrideStringView* out` parameter (`stride.struct_out`), avoiding platform-specific struct-by-value calling convention discrepancies.
+1. **`__stride_rt_string_*` (JIT / AOT Codegen ABI)**: Pointer-based ABI used by compiled Stride code. Struct inputs are passed by `const StrideStringView*` and struct outputs are written through a trailing `StrideStringView* out` parameter (`stride.struct_out`), avoiding platform-specific struct-by-value calling convention discrepancies.
 There are no by-value versions: calling conventions for structs passed by value differ between compilers.
 
-`stride_status_t __stride_jit_string_store(StrideStringView *slot, char *buffer, int32_t capacity)` is not bound to a Stride module: the compiler calls it after every write to a String variable (see Memory Model).
+`stride_status_t __stride_rt_string_store(StrideStringView *slot, char *buffer, int32_t capacity)` is not bound to a Stride module: the compiler calls it after every write to a String variable (see Memory Model).
 
-### 4.1 Codegen Entry Points (`__stride_jit_string_*`)
+### 4.1 Codegen Entry Points (`__stride_rt_string_*`)
 
 #### Slicing & Trimming (Zero-Copy)
 | Function Signature | Stride Module | Description |
 | :--- | :--- | :--- |
-| `void __stride_jit_string_substring(const StrideStringView *src, int32_t start, int32_t len, StrideStringView *out)` | `Substring` | Extracts a slice of `src` starting at `start` of length `len` (`len < 0` slices to end of string). Clamps out-of-bounds indices safely. |
-| `void __stride_jit_string_trim(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `Trim` | Strips any leading and trailing characters present in `chars` from `src`. |
-| `void __stride_jit_string_trim_left(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `TrimLeft` | Strips leading characters present in `chars` from `src`. |
-| `void __stride_jit_string_trim_right(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `TrimRight` | Strips trailing characters present in `chars` from `src`. |
+| `void __stride_rt_string_substring(const StrideStringView *src, int32_t start, int32_t len, StrideStringView *out)` | `Substring` | Extracts a slice of `src` starting at `start` of length `len` (`len < 0` slices to end of string). Clamps out-of-bounds indices safely. |
+| `void __stride_rt_string_trim(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `Trim` | Strips any leading and trailing characters present in `chars` from `src`. |
+| `void __stride_rt_string_trim_left(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `TrimLeft` | Strips leading characters present in `chars` from `src`. |
+| `void __stride_rt_string_trim_right(const StrideStringView *src, const StrideStringView *chars, StrideStringView *out)` | `TrimRight` | Strips trailing characters present in `chars` from `src`. |
 
 #### Search, Comparison & Inspection
 | Function Signature | Stride Module | Description |
 | :--- | :--- | :--- |
-| `int32_t __stride_jit_string_find(const StrideStringView *haystack, const StrideStringView *needle, int32_t start)` | `Find` | Returns the 0-based byte index of the first occurrence of `needle` at or after `start`, or `-1` if not found. |
-| `int32_t __stride_jit_string_find_last(const StrideStringView *haystack, const StrideStringView *needle)` | `FindLast` | Returns the 0-based byte index of the last occurrence of `needle`, or `-1` if not found. |
-| `bool __stride_jit_string_contains(const StrideStringView *haystack, const StrideStringView *needle)` | `Contains` | Returns `true` if `needle` occurs anywhere within `haystack`. |
-| `bool __stride_jit_string_starts_with(const StrideStringView *str, const StrideStringView *prefix)` | `StartsWith` | Returns `true` if `str` begins with `prefix`. |
-| `bool __stride_jit_string_ends_with(const StrideStringView *str, const StrideStringView *suffix)` | `EndsWith` | Returns `true` if `str` ends with `suffix`. |
-| `bool __stride_jit_string_equal(const StrideStringView *a, const StrideStringView *b)` | `Equal@String_Bool` | Returns `true` if `a` and `b` have identical byte length and contents (`==`). |
-| `int32_t __stride_jit_string_compare(const StrideStringView *a, const StrideStringView *b)` | `Compare@String_Int` | Lexicographical comparison returning `< 0`, `0`, or `> 0`. |
-| `int32_t __stride_jit_string_length(const StrideStringView *str)` | `Length` | Returns `str->length` (`0` if null or negative). |
-| `bool __stride_jit_string_is_empty(const StrideStringView *str)` | `IsEmpty` | Returns `true` if `str->length <= 0` or `str->data == nullptr`. |
+| `int32_t __stride_rt_string_find(const StrideStringView *haystack, const StrideStringView *needle, int32_t start)` | `Find` | Returns the 0-based byte index of the first occurrence of `needle` at or after `start`, or `-1` if not found. |
+| `int32_t __stride_rt_string_find_last(const StrideStringView *haystack, const StrideStringView *needle)` | `FindLast` | Returns the 0-based byte index of the last occurrence of `needle`, or `-1` if not found. |
+| `bool __stride_rt_string_contains(const StrideStringView *haystack, const StrideStringView *needle)` | `Contains` | Returns `true` if `needle` occurs anywhere within `haystack`. |
+| `bool __stride_rt_string_starts_with(const StrideStringView *str, const StrideStringView *prefix)` | `StartsWith` | Returns `true` if `str` begins with `prefix`. |
+| `bool __stride_rt_string_ends_with(const StrideStringView *str, const StrideStringView *suffix)` | `EndsWith` | Returns `true` if `str` ends with `suffix`. |
+| `bool __stride_rt_string_equal(const StrideStringView *a, const StrideStringView *b)` | `Equal@String_Bool` | Returns `true` if `a` and `b` have identical byte length and contents (`==`). |
+| `int32_t __stride_rt_string_compare(const StrideStringView *a, const StrideStringView *b)` | `Compare@String_Int` | Lexicographical comparison returning `< 0`, `0`, or `> 0`. |
+| `int32_t __stride_rt_string_length(const StrideStringView *str)` | `Length` | Returns `str->length` (`0` if null or negative). |
+| `bool __stride_rt_string_is_empty(const StrideStringView *str)` | `IsEmpty` | Returns `true` if `str->length <= 0` or `str->data == nullptr`. |
 
 #### Numeric Parsing
 | Function Signature | Stride Module | Description |
 | :--- | :--- | :--- |
-| `int32_t __stride_jit_string_parse_int(const StrideStringView *str, int32_t defaultVal, stride_status_t *status)` | `Parse@String_Int` | Parses leading whitespace, an optional sign and base-10 digits; text after the digits is ignored. Returns `defaultVal` with status `Invalid` when there are no digits, and with `OutOfRange` when the number does not fit in 32 bits. |
-| `double __stride_jit_string_parse_real(const StrideStringView *str, double defaultVal, stride_status_t *status)` | `Parse@String_Real` | Parses a floating-point number as `strtod` does, always with `.` as the decimal separator; text after the number is ignored. Returns `defaultVal` with status `Invalid` when there is no number. |
+| `int32_t __stride_rt_string_parse_int(const StrideStringView *str, int32_t defaultVal, stride_status_t *status)` | `Parse@String_Int` | Parses leading whitespace, an optional sign and base-10 digits; text after the digits is ignored. Returns `defaultVal` with status `Invalid` when there are no digits, and with `OutOfRange` when the number does not fit in 32 bits. |
+| `double __stride_rt_string_parse_real(const StrideStringView *str, double defaultVal, stride_status_t *status)` | `Parse@String_Real` | Parses a floating-point number as `strtod` does, always with `.` as the decimal separator; text after the number is ignored. Returns `defaultVal` with status `Invalid` when there is no number. |
 
 #### Tokenization (Zero-Copy)
 | Function Signature | Stride Module | Description |
 | :--- | :--- | :--- |
-| `void __stride_jit_string_tokenize(const StrideStringView *src, const StrideStringView *delim, StrideStringView *outTokens, int32_t maxTokens, int32_t *outCount, bool *outOverflow)` | `Tokenize` | Splits `src` on exact occurrences of `delim` into `outTokens[0..maxTokens-1]`, writing total token count to `*outCount` and setting `*outOverflow = true` if total tokens exceed `maxTokens`. |
-| `void __stride_jit_string_token_at(const StrideStringView *src, const StrideStringView *delim, int32_t index, StrideStringView *out)` | `TokenAt` | Extracts the `index`-th token (0-based) delimited by `delim` in a single pass without allocating an output array. |
-| `int32_t __stride_jit_string_token_count(const StrideStringView *src, const StrideStringView *delim)` | `TokenCount` | Counts the total number of tokens in `src` separated by `delim`. |
+| `void __stride_rt_string_tokenize(const StrideStringView *src, const StrideStringView *delim, StrideStringView *outTokens, int32_t maxTokens, int32_t *outCount, bool *outOverflow)` | `Tokenize` | Splits `src` on exact occurrences of `delim` into `outTokens[0..maxTokens-1]`, writing total token count to `*outCount` and setting `*outOverflow = true` if total tokens exceed `maxTokens`. |
+| `void __stride_rt_string_token_at(const StrideStringView *src, const StrideStringView *delim, int32_t index, StrideStringView *out)` | `TokenAt` | Extracts the `index`-th token (0-based) delimited by `delim` in a single pass without allocating an output array. |
+| `int32_t __stride_rt_string_token_count(const StrideStringView *src, const StrideStringView *delim)` | `TokenCount` | Counts the total number of tokens in `src` separated by `delim`. |
 
 #### Generative Operations (Scratch Arena) & Console I/O
 | Function Signature | Stride Module | Description |
 | :--- | :--- | :--- |
-| `stride_status_t __stride_jit_string_concat_n(const StrideStringView *views, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Concat` / `+` | Concatenates `count` string views from `views[0..count-1]` into `scratch`, cut off at `capacity` (status `Truncated`). |
-| `stride_status_t __stride_jit_string_repeat(const StrideStringView *str, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Repeat` | Repeats `str` `count` times into `scratch`, cut off at `capacity`. |
-| `stride_status_t __stride_jit_string_format(const StrideStringView *fmt, const StrideFormatArg *args, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Format` | Formats `fmt` replacing `{}` / `{:...}` placeholders (`{:d}`, `{:04d}`, `{:x}`, `{:X}`, `{:.Nf}`, `{:e}`, `{:b}`, `{:s}`, escaped `{{` / `}}`) with `args[0..count-1]`, into `scratch` and cut off at `capacity`. A value is padded to at most 64 characters. |
-| `void __stride_jit_string_print(const StrideStringView *str)` | `Print` | Writes `str` without a trailing newline (see Output above). |
-| `void __stride_jit_string_println(const StrideStringView *str)` | `PrintLn` | Writes `str` followed by a newline (see Output above). |
+| `stride_status_t __stride_rt_string_concat_n(const StrideStringView *views, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Concat` / `+` | Concatenates `count` string views from `views[0..count-1]` into `scratch`, cut off at `capacity` (status `Truncated`). |
+| `stride_status_t __stride_rt_string_repeat(const StrideStringView *str, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Repeat` | Repeats `str` `count` times into `scratch`, cut off at `capacity`. |
+| `stride_status_t __stride_rt_string_format(const StrideStringView *fmt, const StrideFormatArg *args, int32_t count, char *scratch, int32_t capacity, StrideStringView *out)` | `Format` | Formats `fmt` replacing `{}` / `{:...}` placeholders (`{:d}`, `{:04d}`, `{:x}`, `{:X}`, `{:.Nf}`, `{:e}`, `{:b}`, `{:s}`, escaped `{{` / `}}`) with `args[0..count-1]`, into `scratch` and cut off at `capacity`. A value is padded to at most 64 characters. |
+| `void __stride_rt_string_print(const StrideStringView *str)` | `Print` | Writes `str` without a trailing newline (see Output above). |
+| `void __stride_rt_string_println(const StrideStringView *str)` | `PrintLn` | Writes `str` followed by a newline (see Output above). |
 
 ---
 
@@ -165,7 +165,7 @@ There are no by-value versions: calling conventions for structs passed by value 
 
 Header: `include/stride/stridejit/strideruntime_random.h`. Used by `RandomInt` and `RandomChance` (strideroot `library/1.0/Random.stride`, through the JIT platform module `_RandomInt` in `frameworks/Desktop/1.0/platformlib/Random.stride`).
 
-- `int32_t __stride_jit_random_int(int32_t min, int32_t max)`: a number from `min` to `max`, both included (swapped if given the wrong way round). Unbiased, and the same on every platform: it does not use `std::uniform_int_distribution`.
+- `int32_t __stride_rt_random_int(int32_t min, int32_t max)`: a number from `min` to `max`, both included (swapped if given the wrong way round). Unbiased, and the same on every platform: it does not use `std::uniform_int_distribution`.
 - `void stride_random_seed(uint64_t seed)`: seeds the built-in generator (splitmix64).
 - `void stride_random_set_source(const StrideRandomSource *source)`: hands every call to the host instead, or back to the built-in generator with `nullptr`. A host that saves and restores its state (a game engine taking snapshots) keeps the generator itself; libgame installs its `Game`'s generator this way.
 
@@ -186,11 +186,15 @@ extern const uint32_t stride_program_domain_count;
 ```
 
 Each entry describes a domain a host or driver runs: its name, parent, driver
-(`_domainDefinition`'s `driver`), rate (-1 once, 0 as often as possible, NaN
-asynchronous), execution, the size and alignment of its state block, and
+(`_domainDefinition`'s `driver`), default rate (the rate it starts with: -1
+once, 0 as often as possible, NaN asynchronous; a runtime knows the current
+one), execution, the size and alignment of its state block, and
 `load`, `init`, `reset`, `process` and `stop` (the `onStop` streams). Every
 function takes the state block, even for a domain without state, so a runtime
-calls them all the same way. Subdomains their parent's `process` calls
+calls them all the same way. A domain whose rate is a runtime setting
+(`rate: _AudioDeviceRate`) also has `rate_setting` and `rate_variable`
+(`__stride_rate_<Domain>`, a `double`): code that uses the domain's rate reads
+it there, and a runtime writes the rate before the domain's reset. Subdomains their parent's `process` calls
 (`preSubdomains`, `postSubdomains`, rate-divided children) are not listed, nor
 domains whose functions take external arguments.
 

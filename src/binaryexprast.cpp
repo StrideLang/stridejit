@@ -486,14 +486,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
         llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
         llvm::Type *i32Ty = llvm::Type::getInt32Ty(*state.TheContext);
         llvm::Function *concatFunc =
-            state.getFunctionInModule("__stride_jit_string_concat_n");
+            state.getFunctionInModule("__stride_rt_string_concat_n");
         if (!concatFunc) {
           llvm::FunctionType *fnTy = llvm::FunctionType::get(
               llvm::Type::getInt8Ty(*state.TheContext),
               {ptrTy, i32Ty, ptrTy, i32Ty, ptrTy}, false);
           concatFunc = llvm::Function::Create(
               fnTy, llvm::Function::ExternalLinkage,
-              "__stride_jit_string_concat_n", state.TheModule.get());
+              "__stride_rt_string_concat_n", state.TheModule.get());
         }
         // Scratch for the result's characters (see takeScratch)
         std::vector<std::unique_ptr<ExprAST>> noArgs;
@@ -573,14 +573,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
 
         llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
         llvm::Function *eqFunc =
-            state.getFunctionInModule("__stride_jit_string_equal");
+            state.getFunctionInModule("__stride_rt_string_equal");
         if (!eqFunc) {
           llvm::FunctionType *fnTy = llvm::FunctionType::get(
               llvm::Type::getInt1Ty(*state.TheContext),
               {ptrTy, ptrTy}, false);
           eqFunc = llvm::Function::Create(
               fnTy, llvm::Function::ExternalLinkage,
-              "__stride_jit_string_equal", state.TheModule.get());
+              "__stride_rt_string_equal", state.TheModule.get());
         }
         L = state.Builder->CreateCall(eqFunc, {allocA, allocB}, "streq");
         Val = state.Builder->CreateUIToFP(
@@ -614,14 +614,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
 
         llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
         llvm::Function *eqFunc =
-            state.getFunctionInModule("__stride_jit_string_equal");
+            state.getFunctionInModule("__stride_rt_string_equal");
         if (!eqFunc) {
           llvm::FunctionType *fnTy = llvm::FunctionType::get(
               llvm::Type::getInt1Ty(*state.TheContext),
               {ptrTy, ptrTy}, false);
           eqFunc = llvm::Function::Create(
               fnTy, llvm::Function::ExternalLinkage,
-              "__stride_jit_string_equal", state.TheModule.get());
+              "__stride_rt_string_equal", state.TheModule.get());
         }
         llvm::Value *eqVal =
             state.Builder->CreateCall(eqFunc, {allocA, allocB}, "streq");
@@ -657,14 +657,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
 
         llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
         llvm::Function *cmpFunc =
-            state.getFunctionInModule("__stride_jit_string_compare");
+            state.getFunctionInModule("__stride_rt_string_compare");
         if (!cmpFunc) {
           llvm::FunctionType *fnTy = llvm::FunctionType::get(
               llvm::Type::getInt32Ty(*state.TheContext),
               {ptrTy, ptrTy}, false);
           cmpFunc = llvm::Function::Create(
               fnTy, llvm::Function::ExternalLinkage,
-              "__stride_jit_string_compare", state.TheModule.get());
+              "__stride_rt_string_compare", state.TheModule.get());
         }
         llvm::Value *cmpVal =
             state.Builder->CreateCall(cmpFunc, {allocA, allocB}, "strcmp");
@@ -703,14 +703,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
 
         llvm::Type *ptrTy = llvm::PointerType::get(*state.TheContext, 0);
         llvm::Function *cmpFunc =
-            state.getFunctionInModule("__stride_jit_string_compare");
+            state.getFunctionInModule("__stride_rt_string_compare");
         if (!cmpFunc) {
           llvm::FunctionType *fnTy = llvm::FunctionType::get(
               llvm::Type::getInt32Ty(*state.TheContext),
               {ptrTy, ptrTy}, false);
           cmpFunc = llvm::Function::Create(
               fnTy, llvm::Function::ExternalLinkage,
-              "__stride_jit_string_compare", state.TheModule.get());
+              "__stride_rt_string_compare", state.TheModule.get());
         }
         llvm::Value *cmpVal =
             state.Builder->CreateCall(cmpFunc, {allocA, allocB}, "strcmp");

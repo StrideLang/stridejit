@@ -52,7 +52,7 @@ inline int32_t splitmix64Int(uint64_t &state, int32_t min, int32_t max) {
 extern "C" {
 
 // Called by compiled code
-STRIDE_EXPORT int32_t __stride_jit_random_int(int32_t min, int32_t max);
+STRIDE_EXPORT int32_t __stride_rt_random_int(int32_t min, int32_t max);
 
 // Host API. A null source goes back to the built-in generator.
 STRIDE_EXPORT void stride_random_set_source(const strd::StrideRandomSource *source);

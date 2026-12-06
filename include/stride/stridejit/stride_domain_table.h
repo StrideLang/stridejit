@@ -51,9 +51,13 @@ typedef struct StrideDomainInfo {
   const char *parent; /* parentDomain, NULL at the top */
   const char *driver; /* what runs it (_domainDefinition's driver), NULL when
                          the host steps it itself */
-  /* Ticks per second. -1: one-shot (process once, after init). 0: as often
-     as possible. NaN: no rate (asynchronous, run by its trigger). */
-  double rate;
+  /* The rate the domain starts with, in ticks per second: the compiled
+     default. A domain whose rate is a runtime setting (rate_setting) can run
+     at another rate after DomainConfigure and a restart; ask the runtime for
+     the current one (stride_host_domain_rate). -1: one-shot (process once,
+     after init). 0: as often as possible. NaN: no rate (asynchronous, run by
+     its trigger). */
+  double default_rate;
   int32_t execution;    /* STRIDE_EXECUTION_* */
   uint32_t state_size;  /* bytes to allocate, 0 without state */
   uint32_t state_align; /* alignment of the state block */
@@ -62,6 +66,12 @@ typedef struct StrideDomainInfo {
   StrideDomainFunction reset;   /* defaults, then onReset streams */
   StrideDomainFunction process; /* one tick */
   StrideDomainFunction stop;    /* onStop streams, before the driver stops */
+  /* A domain whose rate is a runtime setting (rate: _AudioDeviceRate, a
+     resourceConfiguration with runtime: on): the setting's name, and the
+     variable its code reads the rate from. A runtime writes the rate it
+     runs the domain at there, before reset. NULL for a fixed rate. */
+  const char *rate_setting;
+  double *rate_variable;
 } StrideDomainInfo;
 
 #ifdef __cplusplus
