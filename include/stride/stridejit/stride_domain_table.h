@@ -68,8 +68,11 @@ typedef struct StrideDomainInfo {
   StrideDomainFunction stop;    /* onStop streams, before the driver stops */
   /* A domain whose rate is a runtime setting (rate: _AudioDeviceRate, a
      resourceConfiguration with runtime: on): the setting's name, and the
-     variable its code reads the rate from. A runtime writes the rate it
-     runs the domain at there, before reset. NULL for a fixed rate. */
+     variable its code reads the rate from. A runtime writes the setting's
+     value there, before reset. For a domain that runs a subdomain in a loop
+     (an audio block domain and its sample domain), they are the subdomain's:
+     the variable holds the sample rate, not the block rate. NULL when no
+     rate is a runtime setting. */
   const char *rate_setting;
   double *rate_variable;
 } StrideDomainInfo;

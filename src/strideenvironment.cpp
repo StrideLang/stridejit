@@ -4570,6 +4570,28 @@ StrideEnvironment::programDomains() const {
     domain.rate = domainRateValue(decl);
     domain.rateSetting =
         StrideGenerator::runtimeRateSetting(name, mStrideEnv.m_tree);
+    if (!domain.rateSetting.empty()) {
+      domain.rateDomain = name;
+      domain.rateDefault = domain.rate;
+    } else {
+      // A subdomain it runs whose rate is a runtime setting (the sample
+      // domain of an audio block domain): the runtime writes its rate
+      for (const auto &child : decls) {
+        auto parent = child->getPropertyValue("parentDomain");
+        if (!parent || ASTQuery::getNodeName(parent) != name ||
+            !mStrideEnv.parentTickedDomains.count(child->getName())) {
+          continue;
+        }
+        std::string setting = StrideGenerator::runtimeRateSetting(
+            child->getName(), mStrideEnv.m_tree);
+        if (!setting.empty()) {
+          domain.rateSetting = setting;
+          domain.rateDomain = child->getName();
+          domain.rateDefault = domainRateValue(child);
+          break;
+        }
+      }
+    }
     domain.execution = domainExecutionValue(decl);
     domain.stateSize = getStateAllocSize(name);
     domain.stateAlign = domain.stateSize ? getStateAlignment(name) : 1;
@@ -4648,8 +4670,8 @@ bool StrideEnvironment::emitDomainTable() {
     if (!domain.rateSetting.empty() && mStrideEnv.typesMap.count("Real") &&
         mStrideEnv.realType()->isDoubleTy()) {
       rateVariable = llvm::ConstantExpr::getPointerCast(
-          StrideGenerator::domainRateVariable(domain.name, domain.rate,
-                                              mStrideEnv),
+          StrideGenerator::domainRateVariable(domain.rateDomain,
+                                              domain.rateDefault, mStrideEnv),
           ptrTy);
     }
     entries.push_back(llvm::ConstantStruct::get(

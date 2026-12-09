@@ -285,6 +285,10 @@ public:
     std::string driver;  // empty: the host steps it
     double rate{-1.0};   // -1 one-shot, 0 continuous, NaN no rate
     std::string rateSetting; // a runtime rate's resourceConfiguration
+    // The domain whose rate variable rateSetting writes: this one, or a
+    // subdomain it runs in a loop (an audio block domain's sample domain)
+    std::string rateDomain;
+    double rateDefault{0.0};
     int execution{0};    // _DomainExecution
     uint64_t stateSize{0};
     uint64_t stateAlign{1};

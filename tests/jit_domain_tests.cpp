@@ -623,6 +623,58 @@ TEST(JITDomainTest, NoDomainTableByDefault) {
   EXPECT_EQ(count, 0u);
 }
 
+int g_audioFrames = 0;
+void countAudioFrame() { ++g_audioFrames; }
+
+// The Desktop audio block domain: the driver runs it once per block, and its
+// process runs the audio domain once per frame of the block, calling the
+// audio domain's tickFunction at the start of each frame.
+TEST(JITDomainTest, AudioBlockDomainRunsFramesInALoop) {
+  strd::StrideEnvironment strenv;
+  strenv.registerHostFunction("__stride_audio_next_frame", &countAudioFrame);
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "domain_audio_block.stride"));
+  ASSERT_TRUE(strenv.emitDomainTable());
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 0;
+  const StrideDomainInfo *table = strenv.domainTable(&count);
+  ASSERT_NE(table, nullptr);
+  const StrideDomainInfo *block = nullptr;
+  for (uint32_t i = 0; i < count; ++i) {
+    const std::string name = table[i].name;
+    EXPECT_NE(name, "DesktopAudioDomain")
+        << "the block domain runs the audio domain";
+    if (name == "DesktopAudioBlockDomain") {
+      block = &table[i];
+    }
+  }
+  ASSERT_NE(block, nullptr);
+  ASSERT_NE(block->driver, nullptr);
+  EXPECT_STREQ(block->driver, "rtaudio");
+  EXPECT_DOUBLE_EQ(block->default_rate, 48000.0 / 64.0);
+  // The sample rate, which the runtime writes for the audio domain's code
+  ASSERT_NE(block->rate_setting, nullptr);
+  EXPECT_STREQ(block->rate_setting, "_AudioDeviceRate");
+  ASSERT_NE(block->rate_variable, nullptr);
+  EXPECT_DOUBLE_EQ(*block->rate_variable, 48000.0);
+
+  std::shared_ptr<void> state;
+  if (block->state_size) {
+    state = strenv.allocateSharedState("DesktopAudioBlockDomain");
+  }
+  block->init(state.get());
+  g_audioFrames = 0;
+  block->process(state.get());
+  block->process(state.get());
+  auto *blocks = strenv.getGlobal<int32_t>("Blocks");
+  auto *samples = strenv.getGlobal<int32_t>("Samples");
+  ASSERT_NE(blocks, nullptr);
+  ASSERT_NE(samples, nullptr);
+  EXPECT_EQ(*blocks, 2);
+  EXPECT_EQ(*samples, 128);
+  EXPECT_EQ(g_audioFrames, 128);
+}
+
 // The Desktop timer domain's rate is a runtime setting: an oscillator's phase
 // step comes from the rate the runtime writes, not the compiled 1000 Hz.
 TEST(JITDomainTest, RuntimeRate) {

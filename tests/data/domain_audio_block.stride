@@ -1,0 +1,8 @@
+# The Desktop audio block domain runs the audio domain once per frame of its
+# block (_AudioBlockSize, 64): a block's process ticks the audio domain 64 times
+use Desktop version 1.0
+
+signal Blocks { type: Int default: 0 domain: PlatformAudioBlockDomain }
+signal Samples { type: Int default: 0 domain: PlatformAudioDomain }
+Blocks + 1 >> Blocks;
+Samples + 1 >> Samples;

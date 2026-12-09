@@ -1279,6 +1279,19 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
           std::make_unique<BoolExprAST>(false)));
     }
 
+    // tickFunction: the runtime's hook at the start of every tick (the
+    // desktop audio domain moves to the next frame of its block)
+    if (auto tick = domainDecl ? domainDecl->getPropertyValue("tickFunction")
+                               : nullptr;
+        tick && tick->getNodeType() == AST::String) {
+      const std::string fn =
+          std::static_pointer_cast<ValueNode>(tick)->getStringValue();
+      if (!fn.empty()) {
+        it->second.insert(it->second.begin(),
+                          std::make_unique<DirectFuncCallExprAST>(fn));
+      }
+    }
+
     bool domainNeedsState = state.doesDomainNeedState(domainDecl);
 
     std::vector<PrototypeArg> internalArgs;
