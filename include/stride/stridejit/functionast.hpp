@@ -120,6 +120,8 @@ public:
   std::vector<llvm::Function *> externalFunctions;
   std::vector<std::shared_ptr<strd::DeclarationNode>> internalVariables;
   std::string terminateWhenName;
+  // A loop's onTermination trigger: written on when the loop ends
+  std::string onTerminationName;
 
   CallableType callType;
   bool hasState{false};

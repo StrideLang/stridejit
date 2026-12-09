@@ -474,6 +474,25 @@ TEST(JITControlFlowTest, CallArgumentTypeMismatchFails) {
       << logs;
 }
 
+// onTermination fires its trigger when the loop ends
+TEST(JITControlFlowTest, LoopOnTerminationFiresTrigger) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "loop_on_termination.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_process", args);
+  EXPECT_TRUE(strenv
+                  .getStateVar<bool>(statePtr.get(), "Ended", std::nullopt,
+                                     "RootDomain")
+                  .value_or(false));
+}
+
 // Select's main input is its condition: Pick >> Select(whenOn: 7 whenOff: In)
 // gives 7 when Pick is on and In when it is off
 TEST(JITControlFlowTest, SelectPicksWithItsCondition) {

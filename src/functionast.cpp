@@ -1569,6 +1569,29 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
 
     // Any new code will be inserted in AfterBB.
     state.Builder->SetInsertPoint(AfterBB);
+    // Every way out of the loop (terminateWhen, the trip count) arrives
+    // here: the onTermination trigger fires
+    if (!onTerminationName.empty()) {
+      llvm::Value *target = nullptr;
+      llvm::Type *targetTy = llvm::Type::getInt1Ty(*state.TheContext);
+      auto named = state.NamedValues.find(onTerminationName);
+      if (named != state.NamedValues.end() &&
+          named->second.first->getType()->isPointerTy()) {
+        target = named->second.first;
+        targetTy = named->second.second.value_or(targetTy);
+      } else if (state.globalExists(onTerminationName)) {
+        auto global = state.getGlobal(onTerminationName);
+        target = global.first;
+        targetTy = global.second.value_or(targetTy);
+      }
+      if (target) {
+        state.Builder->CreateStore(llvm::ConstantInt::get(targetTy, 1), target);
+      } else {
+        LOG_ERROR() << "onTermination: '" << onTerminationName
+                    << "' is not a trigger this loop can write" << std::endl;
+        ++state.compileErrors;
+      }
+    }
     if (loopIndexPHI && nextLoopIdx) {
       loopIndexPHI->addIncoming(nextLoopIdx, LoopEndBB);
     }

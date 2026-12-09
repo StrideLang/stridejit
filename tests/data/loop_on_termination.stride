@@ -1,0 +1,32 @@
+# onTermination fires a trigger when the loop ends, whichever way it ends
+# (here terminateWhen): the trigger is the loop's output, so the caller sees
+# it on.
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    substitutions: [ ]
+    domainIncludes: []
+    outputs: [ switch Ended { domain: RootDomain } ]
+    domainFunctionCode: ''
+}
+
+loop CountTo {
+    ports: [
+        propertyInputPort CountPort { name: "count" entity: Count }
+        mainOutputPort OutputPort { entity: Finished }
+    ]
+    entities: [
+        signal Count { type: Int }
+        signal Index { default: 0 type: Int }
+        switch Done { default: off }
+        trigger Finished {}
+    ]
+    terminateWhen: Done
+    onTermination: Finished
+    streams: [
+        Index + 1 >> Index;
+        [Index, Count] >> GreaterOrEqual() >> Done;
+    ]
+}
+
+CountTo(count: 3) >> Ended;

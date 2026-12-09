@@ -5638,9 +5638,11 @@ bool StrideGenerator::resolveIOParamsFromDefinition(
     if (termNode && termNode->getNodeType() == AST::Entity) {
       usedEntities.push_back(termNode);
     }
-    auto onExecNode = funcDecl->getPropertyValue("onExecution");
-    if (onExecNode && onExecNode->getNodeType() == AST::Entity) {
-      usedEntities.push_back(onExecNode);
+    for (const char *trigger : {"onExecution", "onTermination"}) {
+      auto triggerNode = funcDecl->getPropertyValue(trigger);
+      if (triggerNode && triggerNode->getNodeType() == AST::Entity) {
+        usedEntities.push_back(triggerNode);
+      }
     }
     std::vector<std::string> seen;
     for (const auto &entity : usedEntities) {
@@ -6272,6 +6274,10 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
           std::static_pointer_cast<ValueNode>(terminateWhenNode)
               ->getStringValue();
     }
+  }
+  auto onTerminationNode = funcDecl->getPropertyValue("onTermination");
+  if (onTerminationNode && onTerminationNode->getNodeType() == AST::Entity) {
+    newfunc->onTerminationName = ASTQuery::getNodeName(onTerminationNode);
   }
   return newfunc;
 }
