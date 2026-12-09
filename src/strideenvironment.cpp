@@ -27,6 +27,7 @@
 
 // stridejit
 #include "stride/stridejit/bufferspec.hpp"
+#include "stride/stridejit/clockstart.hpp"
 #include "stride/stridejit/statemachine.hpp"
 #include "stride/stridejit/strideenvironment.hpp"
 #include "stride/stridejit/stridegenerator.hpp"
@@ -4378,6 +4379,17 @@ StrideEnvironment::getStateVar<StrideStringView>(const void *,
 template bool StrideEnvironment::setStateVar<StrideStringView>(
     void *, const std::string &, StrideStringView, std::optional<int>,
     const std::string &);
+
+bool StrideEnvironment::emitClockStart(
+    const std::vector<ClockOperation> &operations, unsigned registerBits,
+    std::string &error) {
+  if (!mStrideEnv.TheModule) {
+    error = "no module to emit the clock start-up into";
+    return false;
+  }
+  return strd::emitClockStart(*mStrideEnv.TheModule, operations, registerBits,
+                              error) != nullptr;
+}
 
 void StrideEnvironment::emitDomainStateBuffers() {
   if (!mStrideEnv.TheModule || !mStrideEnv.TheContext) {

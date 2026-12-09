@@ -135,6 +135,7 @@ set(STRIDEJIT_SRC
   src/exprast.cpp
   src/binaryexprast.cpp
   src/bufferspec.cpp
+  src/clockstart.cpp
   src/listexprast.cpp
   src/numberexprast.cpp
   src/functionast.cpp
@@ -153,6 +154,7 @@ set(STRIDEJIT_HEADERS
   include/stride/stridejit/exprast.hpp
   include/stride/stridejit/binaryexprast.hpp
   include/stride/stridejit/bufferspec.hpp
+  include/stride/stridejit/clockstart.hpp
   include/stride/stridejit/listexprast.hpp
   include/stride/stridejit/numberexprast.hpp
   include/stride/stridejit/functionast.hpp

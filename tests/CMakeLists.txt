@@ -45,6 +45,7 @@ if (STRIDEJIT_BUILD_TESTS)
       jit_type_tests.cpp
       jit_gpio_tests.cpp
       jit_mmio_tests.cpp
+      clockstart_tests.cpp
 
       # Tooling & Diagnostics
       debug_tests.cpp

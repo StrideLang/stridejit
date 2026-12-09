@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "stride/parser/ast.h"
+#include "stride/stridegen/clocktree.hpp"
 #include "stride/stridegen/componentregistry.hpp"
 #include "stride/stridegen/resourceresolver.hpp"
 #include "stride/stridejit/hostfunction.hpp"
@@ -275,6 +276,12 @@ public:
   // Emits global `__stride_<Domain>_state` zero-initialized byte arrays for each
   // stateful domain in the module so C runtimes (e.g. AVR) can pass them directly.
   void emitDomainStateBuffers();
+  // Emits __stride_clocks_start() (clockstart.hpp) for firmware whose
+  // hardware has a clockSequence: the start-up operations of
+  // planClockStart, at the core's registerBits. Call it before
+  // emitObjectFile. False, with error set, when they can't be emitted.
+  bool emitClockStart(const std::vector<ClockOperation> &operations,
+                      unsigned registerBits, std::string &error);
 
   // A domain a host or driver runs (an entry of the domain table, see
   // stride_domain_table.h): its functions take at most the state block.
