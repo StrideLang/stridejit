@@ -4013,6 +4013,11 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                             ? "no declaration for "
                             : "no declaration matches the types of the call ")
                     << written << "()" << std::endl;
+        // Innermost first, so the last line is the user's own call.
+        for (auto site = state.moduleCallSites.rbegin();
+             site != state.moduleCallSites.rend(); ++site) {
+          LOG_ERROR() << "  used by " << *site << std::endl;
+        }
         ++state.compileErrors;
         continue;
       }
@@ -4758,8 +4763,18 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
           // above?
           // Name of the generated function, mangled for polymorphic callables.
           std::string calleeName = func->getName();
+          // Inline reactions and loops are not calls the user wrote.
+          const bool isModuleCall = funcDecl->getEntityType() == "module";
+          if (isModuleCall) {
+            state.moduleCallSites.push_back(func->getFilename() + ":" +
+                                            std::to_string(func->getLine()) +
+                                            ": " + func->getName() + "()");
+          }
           std::unique_ptr<FunctionAST> newFuncDecl = createFunctionDeclaration(
               funcDecl, func, tree, &scope, state, &calleeName);
+          if (isModuleCall) {
+            state.moduleCallSites.pop_back();
+          }
           if (newFuncDecl) {
             const auto &protoOuts = newFuncDecl->getProto().getOutArgs();
             while (args.MainOut.args.size() < protoOuts.size()) {

@@ -298,6 +298,10 @@ public:
   // zero) or a reaction triggered by a value that is not a switch. They are
   // logged where found; compiling fails when there are any.
   unsigned compileErrors{0};
+  // The calls whose module bodies are being generated, outermost first, as
+  // "file:line: Name()". An error inside a library module names them, so the
+  // user sees which of their lines brought the module in.
+  std::vector<std::string> moduleCallSites;
   static constexpr unsigned kStatusLogSize = 8;
   static std::string statusLogName(const std::string &domain) {
     return domain + "_statusLog";
