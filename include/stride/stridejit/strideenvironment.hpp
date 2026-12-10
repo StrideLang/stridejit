@@ -263,6 +263,8 @@ public:
   // Only stride's --no-validate turns it off.
   void setValidate(bool validate) { m_validate = validate; }
   bool isValidating() const { return m_validate; }
+  // The resolved trees generateIr compiled, in the order given
+  const std::vector<ASTNode> &trees() const { return m_trees; }
   unsigned getCacheLine() const {
     if (m_cacheLine) {
       return *m_cacheLine;

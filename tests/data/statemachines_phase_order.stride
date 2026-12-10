@@ -1,0 +1,64 @@
+# The order of a tick, as stridejit runs it (state_machines.md section 4):
+# the domain's own streams first, then the state machine. Child is active
+# inside Parent; each onProcess counts its ticks, and the domain stream
+# copies ChildTicks before the state machine runs. Go, set by a domain
+# stream once ChildTicks reaches 3, moves Child to Other, whose updateGuard
+# and onEntry record their order in GuardStep and EntryStep.
+_domainDefinition RootDomain {
+	framework: _DesktopFramework
+	rate: -1
+    substitutions: [ ]
+    domainIncludes: []
+    stateMachines: [Machine]
+    inputs: []
+    outputs: []
+	domainFunctionCode: ''
+}
+
+signal ParentTicks { domain: RootDomain type: Int default: 0 }
+signal ChildTicks { domain: RootDomain type: Int default: 0 }
+signal SeenByDomain { domain: RootDomain type: Int default: 0 }
+signal Step { domain: RootDomain type: Int default: 0 }
+signal GuardStep { domain: RootDomain type: Int default: 0 }
+signal EntryStep { domain: RootDomain type: Int default: 0 }
+switch Go { domain: RootDomain default: off }
+
+ChildTicks >> SeenByDomain;
+[ChildTicks, 3] >> GreaterOrEqual() >> Go;
+
+state Child {
+    onProcess: [
+        ChildTicks + 1 >> ChildTicks;
+    ]
+    transitions: [
+        transition ToOther {
+            guard: Go
+            triggerOnGuard: on
+            targetState: Other
+        }
+    ]
+}
+
+state Other {
+    updateGuard: [
+        Step + 1 >> Step;
+        Step >> GuardStep;
+    ]
+    onEntry: [
+        Step + 1 >> Step;
+        Step >> EntryStep;
+    ]
+}
+
+state Parent {
+    initialState: Child
+    states: [Child, Other]
+    onProcess: [
+        ParentTicks + 1 >> ParentTicks;
+    ]
+}
+
+state Machine {
+    initialState: Parent
+    states: [Parent]
+}

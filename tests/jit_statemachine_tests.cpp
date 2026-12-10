@@ -658,6 +658,44 @@ switch Many[2] { domain: RootDomain default: off }
   EXPECT_FALSE(generates("on"));       // a literal
 }
 
+// The order of a tick as stridejit runs it, recorded in state_machines.md
+// section 4: the domain's streams, then the state machine; while a child
+// state is active only its onProcess runs, not its parent's; a transition's
+// target runs its updateGuard before its onEntry
+TEST(JITStateMachineTest, PhaseOrderOfATick) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "statemachines_phase_order.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  auto get = [&](const char *name) {
+    return strenv
+        .getStateVar<int32_t>(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-1);
+  };
+
+  strenv.invoke("RootDomain_init", args);
+  for (int i = 0; i < 3; ++i) {
+    strenv.invoke("RootDomain_process", args);
+  }
+  EXPECT_EQ(get("ChildTicks"), 3);
+  EXPECT_EQ(get("ParentTicks"), 0) << "a parent's onProcess doesn't run "
+                                      "while a child state is active";
+  EXPECT_EQ(get("SeenByDomain"), 2)
+      << "the domain's streams run before the state machine";
+
+  // Go turns on in the fourth tick's domain streams (ChildTicks is 3)
+  strenv.invoke("RootDomain_process", args);
+  EXPECT_EQ(get("GuardStep"), 1) << "the target's updateGuard runs first";
+  EXPECT_EQ(get("EntryStep"), 2) << "then its onEntry";
+  EXPECT_EQ(get("ChildTicks"), 3) << "no onProcess in the transition's tick";
+}
+
 TEST(JITStateMachineTest, UpdateGuardParentBeforeChild) {
   strd::ASTNode tree;
   tree = strd::AST::parseFile(STRIDEJIT_TESTS_SOURCE_DIR
