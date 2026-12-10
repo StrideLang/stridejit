@@ -1792,8 +1792,7 @@ std::string StrideGenerator::runtimeRateSetting(const std::string &domain,
       origin && origin->getNodeType() == AST::Declaration) {
     constant = std::static_pointer_cast<DeclarationNode>(origin);
   } else if (rate->getNodeType() == AST::Entity) {
-    constant = ASTQuery::findDeclarationByName(ASTQuery::getNodeName(rate), {},
-                                               tree);
+    constant = ASTQuery::findDeclarationForNode(rate, {}, tree);
   }
   if (!constant) {
     return {};
