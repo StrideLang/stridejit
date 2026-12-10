@@ -231,3 +231,117 @@ TEST(ClockStart, RefusesWhatTheRegistersCantHold) {
     EXPECT_NE(error.find("already has"), std::string::npos) << error;
   }
 }
+
+namespace {
+
+// A module laid out like an 8-bit AVR's: 16-bit data pointers.
+std::unique_ptr<llvm::Module> moduleAvr(llvm::LLVMContext &ctx) {
+  auto m = std::make_unique<llvm::Module>("clocks", ctx);
+  m->setDataLayout("e-P1-p:16:8-i8:8-i16:8-i32:8-i64:8-f32:8-f64:8-n8-a:8");
+  return m;
+}
+
+std::vector<const llvm::StoreInst *> storesOf(const llvm::Function &f) {
+  std::vector<const llvm::StoreInst *> stores;
+  for (const auto &block : f) {
+    for (const auto &inst : block) {
+      if (auto *store = llvm::dyn_cast<llvm::StoreInst>(&inst)) {
+        stores.push_back(store);
+      }
+    }
+  }
+  return stores;
+}
+
+} // namespace
+
+// The ATmega328P's CLKPR is protected: CLKPCE alone, then the prescaler
+// within 4 cycles. The Uno's sequence is one timedWrite, emitted as two
+// constant stores with nothing between them.
+TEST(ClockStart, AvrPrescalerIsATimedWrite) {
+  HardwareResolver resolver(ASTFunctions::getDefaultStrideRoot());
+  std::string error;
+  auto hw = resolver.resolve("AVR", "ArduinoUno", &error);
+  ASSERT_TRUE(hw.has_value()) << error;
+  const ClockTreeResult tree = evaluateClockTree(*hw);
+  ASSERT_TRUE(tree.ok) << tree.error;
+  const ClockStartPlan plan = planClockStart(*hw, tree);
+  ASSERT_TRUE(plan.ok) << plan.error;
+  ASSERT_EQ(plan.operations.size(), 1u);
+  const ClockOperation &op = plan.operations[0];
+  EXPECT_EQ(op.kind, ClockOperation::Kind::TimedWrite);
+  EXPECT_EQ(op.address, 0x61);
+  EXPECT_EQ(op.unlock, 0x80u);
+  EXPECT_EQ(op.value, 0u); // divide by 1
+  EXPECT_EQ(op.cycles, 4);
+  ASSERT_EQ(hw->intProperty("registerBits"), std::optional<int64_t>(8));
+
+  llvm::LLVMContext ctx;
+  auto m = moduleAvr(ctx);
+  ClockOperation by8 = op;
+  by8.value = 3; // CLKPS 0011: divide by 8
+  llvm::Function *f = emitClockStart(*m, {by8}, 8, error);
+  ASSERT_NE(f, nullptr) << error;
+  const auto stores = storesOf(*f);
+  ASSERT_EQ(stores.size(), 2u) << irOf(*f);
+  for (const auto *store : stores) {
+    EXPECT_TRUE(store->isVolatile());
+    EXPECT_EQ(addressOf(store->getPointerOperand()), 0x61u);
+    EXPECT_TRUE(store->getValueOperand()->getType()->isIntegerTy(8));
+  }
+  EXPECT_EQ(constantOf(stores[0]->getValueOperand()), 0x80u);
+  EXPECT_EQ(constantOf(stores[1]->getValueOperand()), 3u);
+  // Nothing between them, and nothing read first.
+  EXPECT_EQ(stores[1]->getPrevNode(), stores[0]) << irOf(*f);
+  EXPECT_EQ(irOf(*f).find("load"), std::string::npos) << irOf(*f);
+}
+
+// A delay counts a volatile counter down; a call goes to the framework's
+// function; both in the plan's order.
+TEST(ClockStart, DelaysAndDriverCalls) {
+  llvm::LLVMContext ctx;
+  auto m = module32(ctx);
+  ClockOperation delay;
+  delay.kind = ClockOperation::Kind::Delay;
+  delay.cycles = 1000;
+  delay.reason = "oscillator start-up";
+  ClockOperation call;
+  call.kind = ClockOperation::Kind::Call;
+  call.function = "board_clocks_start";
+  call.reason = "test";
+  std::string error;
+  llvm::Function *f = emitClockStart(
+      *m, {modify(0x1000, 0, 1), delay, call, modify(0x1004, 0, 1)}, 32, error);
+  ASSERT_NE(f, nullptr) << error;
+  const std::string ir = irOf(*f);
+  EXPECT_NE(ir.find("store volatile i32 1000"), std::string::npos) << ir;
+  EXPECT_NE(ir.find("call void @board_clocks_start()"), std::string::npos)
+      << ir;
+  llvm::Function *driver = m->getFunction("board_clocks_start");
+  ASSERT_NE(driver, nullptr);
+  EXPECT_TRUE(driver->isDeclaration());
+  // In order: the first write, the delay, the call, the second write.
+  const auto first = ir.find("inttoptr (i32 4096");
+  const auto counted = ir.find("store volatile i32 1000");
+  const auto called = ir.find("call void @board_clocks_start");
+  const auto second = ir.find("inttoptr (i32 4100");
+  ASSERT_NE(first, std::string::npos) << ir;
+  ASSERT_NE(second, std::string::npos) << ir;
+  EXPECT_LT(first, counted);
+  EXPECT_LT(counted, called);
+  EXPECT_LT(called, second);
+
+  auto m2 = module32(ctx);
+  delay.cycles = int64_t(1) << 33;
+  EXPECT_EQ(emitClockStart(*m2, {delay}, 32, error), nullptr);
+  EXPECT_NE(error.find("doesn't fit 32 bits"), std::string::npos) << error;
+  auto m3 = moduleAvr(ctx);
+  ClockOperation wide;
+  wide.kind = ClockOperation::Kind::TimedWrite;
+  wide.address = 0x61;
+  wide.unlock = 0x180; // a bit past the 8-bit register
+  wide.cycles = 4;
+  EXPECT_EQ(emitClockStart(*m3, {wide}, 8, error), nullptr);
+  EXPECT_NE(error.find("wider than the 8-bit registers"), std::string::npos)
+      << error;
+}

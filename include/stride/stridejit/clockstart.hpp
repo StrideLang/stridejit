@@ -40,12 +40,20 @@ namespace strd {
 constexpr const char *kClockStartSymbol = "__stride_clocks_start";
 
 // Emits __stride_clocks_start into the module: each operation of the plan
-// (planClockStart) in order, a Modify as a volatile read-modify-write
-// (register = (register & ~mask) | value) and a Wait as a loop that reads the
-// register until (register & mask) == value. Registers are accessed at
-// registerBits (the core's `registerBits`), addresses at the module's pointer
-// width. Fails, setting error, when the module already has the function, an
-// address doesn't fit a pointer or a mask or value doesn't fit a register.
+// (planClockStart) in order:
+//   - Modify: a volatile read-modify-write,
+//     register = (register & ~mask) | value;
+//   - Wait: a loop that reads the register until (register & mask) == value;
+//   - TimedWrite: two volatile stores of constants, unlock then value, with
+//     nothing between them;
+//   - Delay: a loop that counts a volatile 32-bit counter down from cycles;
+//   - Call: a call to `void function(void)`, declared here and defined by
+//     the framework's runtime.
+// Registers are accessed at registerBits (the core's `registerBits`),
+// addresses at the module's pointer width. Fails, setting error, when the
+// module already has the function, an address doesn't fit a pointer, a
+// mask or value doesn't fit a register, or a delay doesn't fit 32 bits.
+// The runtimes call it before they enable interrupts.
 llvm::Function *emitClockStart(llvm::Module &module,
                                const std::vector<ClockOperation> &operations,
                                unsigned registerBits, std::string &error);
