@@ -221,9 +221,12 @@ TEST(StrideEnvironmentTest, BenchmarkASTCacheVsParse) {
     strd::CacheManager::instance().setEnabled(true);
     strd::CacheManager::instance().clearCache();
 
+    // The tag the environment stores the prepared tree under
+    std::string cacheTag;
     {
       strd::StrideEnvironment env;
       ASSERT_TRUE(env.generateIr(filePath.generic_string()));
+      cacheTag = env.getPreparedAstCacheTag();
     }
 
     // 2. Measure Cold Runs (pure AST parse + prepareTree + preprocess)
@@ -247,7 +250,7 @@ TEST(StrideEnvironmentTest, BenchmarkASTCacheVsParse) {
     auto tStartWarm = std::chrono::high_resolution_clock::now();
     for (int i = 0; i < iterations; ++i) {
       auto cached = strd::CacheManager::instance().loadCachedAST(
-          filePath, {}, "prepared_JIT");
+          filePath, {}, cacheTag);
       ASSERT_NE(cached, nullptr);
     }
     auto tEndWarm = std::chrono::high_resolution_clock::now();
