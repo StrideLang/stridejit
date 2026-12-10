@@ -1154,6 +1154,86 @@ TEST(MultiDomainTest, ParentTickedReactiveTriggerSubdomains) {
   EXPECT_EQ(capturedFrame[3], 60);
 }
 
+// The reactive order of state_machines.md section 4
+TEST(MultiDomainTest, ReactiveOrderOfATick) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment env;
+  const bool generated =
+      env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "reactive_order.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(env.compileInMemory()) << logs;
+
+  auto global = [&](const char *name) {
+    auto *value = env.getGlobal<int32_t>(name);
+    EXPECT_NE(value, nullptr) << name;
+    return value;
+  };
+  auto *go = env.getGlobal<bool>("Go");
+  auto *fire = env.getGlobal<bool>("Fire");
+  auto *lateTrigger = env.getGlobal<bool>("LateTrigger");
+  ASSERT_NE(go, nullptr);
+  ASSERT_NE(fire, nullptr);
+  ASSERT_NE(lateTrigger, nullptr);
+  int32_t *step = global("Step");
+  int32_t *seenInReaction = global("SeenInReaction");
+  int32_t *reactionRuns = global("ReactionRuns");
+  int32_t *seenBelow = global("SeenBelow");
+  int32_t *triggerRuns = global("TriggerRuns");
+  int32_t *triggerBelowRuns = global("TriggerBelowRuns");
+  int32_t *switchRuns = global("SwitchRuns");
+  int32_t *switchRunStep = global("SwitchRunStep");
+  int32_t *firstRuns = global("FirstRuns");
+  int32_t *firstSawStep = global("FirstSawStep");
+  int32_t *secondRuns = global("SecondRuns");
+  int32_t *secondSawFirst = global("SecondSawFirst");
+  ASSERT_FALSE(::testing::Test::HasFailure());
+
+  auto init = env.getFunction("OrderTick_init");
+  auto process = env.getFunction("OrderTick_process");
+  ASSERT_TRUE((bool)init);
+  ASSERT_TRUE((bool)process);
+  init->toPtr<void (*)()>()();
+  auto tick = process->toPtr<void (*)()>();
+
+  // Tick 1: Go is on, so Record runs where its stream is
+  *go = true;
+  tick();
+  EXPECT_EQ(*step, 1);
+  EXPECT_EQ(*seenInReaction, 1) << "the reaction sees the streams above it";
+  EXPECT_EQ(*reactionRuns, 1);
+  EXPECT_EQ(*seenBelow, 1) << "the streams below see the reaction's writes";
+  *go = false;
+
+  // Tick 2: a stream below the reactions turns LateTrigger and LateSwitch on
+  tick();
+  EXPECT_EQ(*triggerBelowRuns, 1)
+      << "the trigger is on for the streams below the one that sets it";
+  EXPECT_EQ(*triggerRuns, 0);
+  EXPECT_EQ(*switchRuns, 0);
+  EXPECT_FALSE(*lateTrigger) << "a trigger is off at the end of its tick";
+
+  // Tick 3: the trigger was cleared, so its reaction never ran; the switch
+  // is still on, so its reaction runs a tick late. Fire turns on, and both
+  // subdomains run after the parent's streams, in declaration order.
+  tick();
+  EXPECT_EQ(*triggerRuns, 0)
+      << "a reaction above the stream that sets its trigger never runs";
+  EXPECT_EQ(*switchRuns, 1);
+  EXPECT_EQ(*switchRunStep, 3) << "with a switch it runs a tick late";
+  EXPECT_EQ(*firstRuns, 1);
+  EXPECT_EQ(*secondRuns, 1);
+  EXPECT_EQ(*firstSawStep, 3) << "a subdomain sees the parent's tick";
+  EXPECT_EQ(*secondSawFirst, 1) << "FirstSub, declared first, runs first";
+  EXPECT_FALSE(*fire);
+
+  tick();
+  EXPECT_EQ(*firstRuns, 1) << "the trigger fired once";
+  EXPECT_EQ(*secondRuns, 1);
+  EXPECT_EQ(*triggerRuns, 0);
+  EXPECT_EQ(*triggerBelowRuns, 1);
+}
+
 TEST(MultiDomainTest, PreAndPostSubdomainsOrdering) {
   strd::StrideEnvironment env;
   ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR

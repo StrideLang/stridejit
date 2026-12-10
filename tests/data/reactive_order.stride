@@ -1,0 +1,94 @@
+# Reactive order, as stridejit runs it (state_machines.md section 4):
+# - a reaction started by a switch runs at its stream's place: it sees the
+#   streams above it in this tick, and the streams below see its writes;
+# - a stream that writes on into a trigger turns it on for the rest of the
+#   tick, and it is off again at the end of its domain's tick: a reaction
+#   below the stream runs, one above never does; with a switch, the one
+#   above runs a tick late;
+# - subdomains started by a trigger run after the parent's streams, in the
+#   order they are declared, and see this tick's values.
+_domainDefinition OrderTick {
+    framework: _DesktopFramework
+    rate: 100
+    domainFunctionCode: ''
+}
+
+_domainDefinition FirstSub {
+    framework: _DesktopFramework
+    parentDomain: OrderTick
+    trigger: Fire
+    domainFunctionCode: ''
+}
+
+_domainDefinition SecondSub {
+    framework: _DesktopFramework
+    parentDomain: OrderTick
+    trigger: Fire
+    domainFunctionCode: ''
+}
+
+switch Go { domain: OrderTick default: off }
+trigger LateTrigger { domain: OrderTick }
+switch LateSwitch { domain: OrderTick default: off }
+trigger Fire { domain: OrderTick }
+
+signal Step { domain: OrderTick type: Int default: 0 }
+signal SeenInReaction { domain: OrderTick type: Int default: 0 }
+signal ReactionRuns { domain: OrderTick type: Int default: 0 }
+signal SeenBelow { domain: OrderTick type: Int default: 0 }
+signal TriggerRuns { domain: OrderTick type: Int default: 0 }
+signal TriggerBelowRuns { domain: OrderTick type: Int default: 0 }
+signal SwitchRuns { domain: OrderTick type: Int default: 0 }
+signal SwitchRunStep { domain: OrderTick type: Int default: 0 }
+
+signal FirstRuns { domain: FirstSub type: Int default: 0 }
+signal FirstSawStep { domain: FirstSub type: Int default: 0 }
+signal SecondRuns { domain: SecondSub type: Int default: 0 }
+signal SecondSawFirst { domain: SecondSub type: Int default: 0 }
+
+reaction Record {
+    streams: [
+        Step >> SeenInReaction;
+        ReactionRuns + 1 >> ReactionRuns;
+    ]
+    domain: OrderTick
+}
+
+reaction CountTrigger {
+    streams: [
+        TriggerRuns + 1 >> TriggerRuns;
+    ]
+    domain: OrderTick
+}
+
+reaction CountTriggerBelow {
+    streams: [
+        TriggerBelowRuns + 1 >> TriggerBelowRuns;
+    ]
+    domain: OrderTick
+}
+
+reaction CountSwitch {
+    streams: [
+        SwitchRuns + 1 >> SwitchRuns;
+        Step >> SwitchRunStep;
+    ]
+    domain: OrderTick
+}
+
+Step + 1 >> Step;
+Go >> Record();
+ReactionRuns >> SeenBelow;
+
+LateTrigger >> CountTrigger();
+LateSwitch >> CountSwitch();
+[Step, 2] >> Equal() >> LateTrigger;
+[Step, 2] >> Equal() >> LateSwitch;
+LateTrigger >> CountTriggerBelow();
+
+[Step, 3] >> Equal() >> Fire;
+
+FirstRuns + 1 >> FirstRuns;
+Step >> FirstSawStep;
+SecondRuns + 1 >> SecondRuns;
+FirstRuns >> SecondSawFirst;

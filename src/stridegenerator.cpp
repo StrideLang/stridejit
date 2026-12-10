@@ -3086,7 +3086,13 @@ bool StrideGenerator::processPreviousFunction(
     }
 
     if (decl->getEntityType() == "trigger") {
+      // Writing on into a trigger turns it on for the rest of the tick (it
+      // is cleared at the end of its domain's tick) and resets the entities
+      // whose reset: names it. Off leaves it as it is.
       std::vector<std::unique_ptr<ExprAST>> Expressions;
+      Expressions.push_back(std::make_unique<BinaryExprAST>(
+          '=', std::make_unique<VariableExprAST>(decl->getName()),
+          std::make_unique<BoolExprAST>(true)));
       auto triggerResetsNode = decl->getCompilerProperty("triggerResets");
       if (triggerResetsNode) {
         for (const auto &node : triggerResetsNode->getChildren()) {
