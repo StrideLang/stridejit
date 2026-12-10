@@ -46,12 +46,14 @@ public:
   static uint16_t encodeSet(uint8_t dest, uint8_t data,
                             uint8_t delaySideSet = 0);
 
-  // Returns true if domainDecl has execution: ExecutionHardware and requires a
-  // PIO resource (_Pio0 or _Pio0_Sm0..3).
-  static bool isPioDomain(const std::shared_ptr<DeclarationNode> &domainDecl);
+  // Returns true if domainDecl has execution: ExecutionHardware and holds a
+  // resource with instructionMemory (a PIO block).
+  static bool isPioDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
+                          const ASTNode &tree);
 
   // Compiles a PIO domain's streams and stateMachines into 16-bit PIO
-  // instructions, appending LangError::PioInstructionOverflow if > 32.
+  // instructions, appending LangError::PioInstructionOverflow if they
+  // don't fit in the instruction memory.
   static PioProgram
   compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
                 ASTNode tree, std::vector<LangError> *errors = nullptr);

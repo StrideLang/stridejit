@@ -493,6 +493,50 @@ TEST(JITControlFlowTest, LoopOnTerminationFiresTrigger) {
                   .value_or(false));
 }
 
+// A module stream's source list holds an entity from another domain
+TEST(JITControlFlowTest, ModuleListSourceFromAnotherDomain) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "module_cross_domain_list.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_process", args);
+  auto out = strenv.getStateVar<double>(statePtr.get(), "Out", std::nullopt,
+                                        "RootDomain");
+  ASSERT_TRUE(out.has_value());
+  EXPECT_DOUBLE_EQ(*out, 3.0);
+}
+
+// A stream that reads X above the stream that writes it sees the previous
+// tick's X (doc/compiler/stream-order-plan.md)
+TEST(JITControlFlowTest, ReadAboveWriteSeesPreviousTick) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "stream_order_previous_tick.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_process", args);
+  auto first = strenv.getStateVar<double>(statePtr.get(), "C", std::nullopt,
+                                          "RootDomain");
+  ASSERT_TRUE(first.has_value());
+  EXPECT_DOUBLE_EQ(*first, 1.0) << "X is still its default on the first tick";
+  strenv.invoke("RootDomain_process", args);
+  auto second = strenv.getStateVar<double>(statePtr.get(), "C", std::nullopt,
+                                           "RootDomain");
+  ASSERT_TRUE(second.has_value());
+  EXPECT_DOUBLE_EQ(*second, 6.0);
+}
+
 // Select's main input is its condition: Pick >> Select(whenOn: 7 whenOff: In)
 // gives 7 when Pick is on and In when it is off
 TEST(JITControlFlowTest, SelectPicksWithItsCondition) {

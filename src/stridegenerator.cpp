@@ -1102,7 +1102,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
       // The state machines of a domain the hardware runs (a PIO program)
       // are encoded for that hardware below, not compiled for the CPU
       auto smContexts =
-          PioEncoder::isPioDomain(domainDecl)
+          PioEncoder::isPioDomain(domainDecl, tree)
               ? std::vector<StateMachine>{}
               : StateMachine::collectStateMachines(domainDecl, scope, tree);
 
@@ -1770,7 +1770,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
       if ((decl->getEntityType() == "_domainDefinition" ||
            decl->getEntityType() == "gameDefinition") &&
-          PioEncoder::isPioDomain(decl)) {
+          PioEncoder::isPioDomain(decl, tree)) {
         auto prog = PioEncoder::compileDomain(decl, tree, nullptr);
         PioEncoder::emitGlobals(prog, state);
       }
@@ -3687,12 +3687,11 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
   auto getSleepTargetDomain = [&](ASTNode n) -> std::string {
     if (n && n->getNodeType() == AST::Function) {
       auto fn = std::static_pointer_cast<FunctionNode>(n);
-      if (fn->getName() == "Sleep") {
-        if (auto domProp = fn->getPropertyValue("domain")) {
-          auto domDecl = ASTQuery::findDeclarationForNode(domProp, scope, tree);
-          if (domDecl && domDecl->getEntityType() == "_domainDefinition") {
-            return domDecl->getName();
-          }
+      if (auto domProp = CodeAnalysis::suspendedDomain(
+              fn, ASTQuery::findDeclarationForNode(fn, scope, tree))) {
+        auto domDecl = ASTQuery::findDeclarationForNode(domProp, scope, tree);
+        if (domDecl && domDecl->getEntityType() == "_domainDefinition") {
+          return domDecl->getName();
         }
       }
     }
@@ -3804,6 +3803,30 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         domainName = streamDomain;
       } else if (domainName.empty()) {
         domainName = !prevDomainName.empty() ? prevDomainName : streamDomain;
+      }
+      // A module stream's source is only read: it is read where what
+      // follows it runs. Generated in its own domain ([Frequency, 0.5] >>
+      // Max() >> Safe, Frequency in another domain), the call would find no
+      // input in its domain's code.
+      if (isModuleScope && prev == nullptr && next != nullptr) {
+        std::string consumerDomain;
+        StreamNodeIterator lookahead(stream);
+        while (auto n = lookahead.next()) {
+          if (n == current) {
+            break;
+          }
+        }
+        while (auto downstream = lookahead.next()) {
+          consumerDomain =
+              CodeAnalysis::getNodeDomainName(downstream, scope, tree);
+          if (!consumerDomain.empty()) {
+            break;
+          }
+        }
+        if (!consumerDomain.empty() && consumerDomain != domainName) {
+          domainName = consumerDomain;
+          streamDomain = consumerDomain;
+        }
       }
     }
     prevDomainName = domainName;
@@ -4055,33 +4078,32 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         continue;
       }
 
-      if (funcDecl->getName() == "Sleep" &&
-          funcDecl->getEntityType() == "module") {
+      // A module that suspends a domain (Sleep): its main input is seconds
+      if (CodeAnalysis::suspendsDomain(funcDecl)) {
         std::unique_ptr<ExprAST> durExpr;
         if (prev && !generated[domainName].expr.empty()) {
           durExpr = std::move(generated[domainName].expr.back());
           generated[domainName].expr.pop_back();
-        } else if (auto durProp = func->getPropertyValue("duration")) {
-          durExpr = createExpr(durProp);
         } else {
           durExpr = std::make_unique<RealExprAST>(0.0);
         }
 
-        auto domainProp = func->getPropertyValue("domain");
+        auto domainProp = CodeAnalysis::suspendedDomain(func, funcDecl);
         auto targetDomainDecl =
             domainProp ? ASTQuery::findDeclarationForNode(domainProp, scope, tree)
                        : nullptr;
         if (!targetDomainDecl ||
             targetDomainDecl->getEntityType() != "_domainDefinition") {
-          LOG_ERROR() << "Sleep requires a valid domain: property" << std::endl;
+          LOG_ERROR() << func->getFilename() << ":" << func->getLine() << ": "
+                      << func->getName()
+                      << "() needs the domain to suspend" << std::endl;
+          ++state.compileErrors;
           continue;
         }
 
         std::string targetName = targetDomainDecl->getName();
         double targetRate =
             CodeAnalysis::resolveRate(targetDomainDecl, scope, tree, false);
-        auto fwProp = targetDomainDecl->getPropertyValue("framework");
-        bool isAvr = fwProp && ASTQuery::getNodeName(fwProp) == "_AvrFramework";
 
         auto isSubdomain = [&](const std::shared_ptr<DeclarationNode> &dom) {
           if (auto pd = dom->getPropertyValue("parentDomain")) {
@@ -4196,10 +4218,6 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
           generated[sleepDomain].expr.push_back(
               makeExtCall(sleepSymbol, makeTickExpr(sleepRate, sleepArgType),
                           state.typesMap[sleepArgType]));
-        } else if (isAvr) {
-          generated[sleepDomain].expr.push_back(
-              makeExtCall("__stride_avr_sleep_ms", makeTickExpr(1000.0, "UInt32"),
-                          state.typesMap["UInt32"]));
         } else if (targetRate > 0.0 && isSubdomain(targetDomainDecl)) {
           std::string counterName = "__stride_sleep_ticks_" + targetName;
           if (!state.globalExists(counterName)) {
@@ -6301,6 +6319,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
     std::vector<llvm::Type *> prefixTypes;
     std::vector<llvm::Type *> variadicTypes;
     std::vector<DataTypes::Info> inputTypes;
+    std::vector<DataTypes::Info> variadicInfos;
     std::optional<DataTypes::Info> externOutputType;
     int minItems = 0;
     int maxItems = -1;
@@ -6338,6 +6357,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
             if (!typeName.empty() &&
                 state.typesMap.find(typeName) != state.typesMap.end()) {
               variadicTypes.push_back(state.typesMap[typeName]);
+              variadicInfos.push_back(state.getDataTypeInfo(typeName));
             }
           };
           if (elemTypeNode) {
@@ -6446,9 +6466,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
 
     // Its C prototype, for the target's C runtime to be compiled against
     // (StrideEnvironment::platformPrototypes)
-    if (auto call = parseExternalCallTemplate(name);
-        call && !isConstrainedList && !extFunc.hasStatus &&
-        extFunc.resultSize.empty()) {
+    if (auto call = parseExternalCallTemplate(name)) {
       auto cType = [](const DataTypes::Info &info) -> std::string {
         switch (info.kind) {
         // The compiler's own names for the exact types (__UINT32_TYPE__ is
@@ -6462,17 +6480,63 @@ void StrideGenerator::generatePlatformFunctionSignature(
           return info.bits == 32 ? "float" : "double";
         case DataTypes::Kind::Switch:
           return "STRIDE_C_BOOL";
+        case DataTypes::Kind::String:
+          return "STRIDE_C_STRING";
         default:
           return {};
         }
       };
-      std::string result = extFunc.outputType ? cType(*extFunc.outputType)
-                                              : std::string("void");
-      std::string params;
-      bool known = !result.empty();
-      for (const auto &info : extFunc.inputTypes) {
-        std::string param = cType(info);
+      // How a call is lowered, in order: each input (a String by pointer),
+      // a list as a pointer to its elements and their count (a list of
+      // mixed types as format arguments), scratch for a String result that
+      // has new characters (resultSize), the String result by pointer, and
+      // the status: returned, or through a trailing pointer when the return
+      // value is the result
+      bool known = true;
+      std::vector<std::string> paramList;
+      auto addParam = [&](const std::string &param) {
         known = known && !param.empty();
+        paramList.push_back(param);
+      };
+      for (const auto &info : extFunc.inputTypes) {
+        std::string c = cType(info);
+        addParam(info.kind == DataTypes::Kind::String && !c.empty()
+                     ? "const " + c + " *"
+                     : c);
+      }
+      if (isConstrainedList) {
+        if (isHeterogeneousVariadic) {
+          addParam("const STRIDE_C_FORMAT_ARG *");
+        } else {
+          std::string elem =
+              variadicInfos.empty() ? std::string() : cType(variadicInfos[0]);
+          addParam(elem.empty() ? std::string() : "const " + elem + " *");
+        }
+        addParam("__INT32_TYPE__");
+      }
+      if (!extFunc.resultSize.empty()) {
+        addParam("char *");
+        addParam("__INT32_TYPE__");
+      }
+      const char *status = "__UINT8_TYPE__"; // stride_status_t
+      std::string result = "void";
+      if (extFunc.outputType &&
+          extFunc.outputType->kind == DataTypes::Kind::String) {
+        addParam("STRIDE_C_STRING *");
+        if (extFunc.hasStatus) {
+          result = status;
+        }
+      } else if (extFunc.outputType) {
+        result = cType(*extFunc.outputType);
+        known = known && !result.empty();
+        if (extFunc.hasStatus) {
+          addParam(std::string(status) + " *");
+        }
+      } else if (extFunc.hasStatus) {
+        result = status;
+      }
+      std::string params;
+      for (const auto &param : paramList) {
         params += (params.empty() ? "" : ", ") + param;
       }
       if (known) {

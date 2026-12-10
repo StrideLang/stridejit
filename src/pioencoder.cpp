@@ -136,8 +136,59 @@ uint8_t computeDelaySideSet(const std::shared_ptr<FunctionNode> &fn) {
 
 } // namespace
 
-bool PioEncoder::isPioDomain(
-    const std::shared_ptr<DeclarationNode> &domainDecl) {
+namespace {
+// The resources a domain holds: those it requires, and what they depend on
+std::vector<std::shared_ptr<DeclarationNode>>
+heldResources(const std::shared_ptr<DeclarationNode> &domainDecl,
+              const ASTNode &tree) {
+  std::vector<std::shared_ptr<DeclarationNode>> held;
+  std::set<std::string> seen;
+  std::vector<ASTNode> queue;
+  if (auto req = domainDecl->getPropertyValue("requiresResources")) {
+    if (req->getNodeType() == AST::List) {
+      queue = req->getChildren();
+    }
+  }
+  for (size_t i = 0; i < queue.size(); ++i) {
+    auto decl = ASTQuery::findDeclarationForNode(queue[i], {}, tree);
+    if (!decl || !seen.insert(decl->getName()).second) {
+      continue;
+    }
+    held.push_back(decl);
+    if (auto deps = decl->getPropertyValue("dependsOn")) {
+      if (deps->getNodeType() == AST::List) {
+        for (const auto &dep : deps->getChildren()) {
+          queue.push_back(dep);
+        }
+      }
+    }
+  }
+  return held;
+}
+
+int64_t intProperty(const std::shared_ptr<DeclarationNode> &decl,
+                    const char *name) {
+  auto value = decl->getPropertyValue(name);
+  return value && value->getNodeType() == AST::Int
+             ? std::static_pointer_cast<ValueNode>(value)->getIntValue()
+             : -1;
+}
+
+// The held resource with instruction memory (a PIO block), or nullptr
+std::shared_ptr<DeclarationNode>
+instructionMemoryOf(const std::shared_ptr<DeclarationNode> &domainDecl,
+                    const ASTNode &tree) {
+  for (const auto &res : heldResources(domainDecl, tree)) {
+    if (intProperty(res, "instructionMemory") > 0) {
+      return res;
+    }
+  }
+  return nullptr;
+}
+} // namespace
+
+bool PioEncoder::isPioDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
+                             const ASTNode &tree) {
   if (!domainDecl) {
     return false;
   }
@@ -157,20 +208,7 @@ bool PioEncoder::isPioDomain(
   } else {
     isHw = stripQualifier(ASTQuery::getNodeName(execProp)) == "ExecutionHardware";
   }
-  if (!isHw) {
-    return false;
-  }
-  auto reqProp = domainDecl->getPropertyValue("requiresResources");
-  if (!reqProp || reqProp->getNodeType() != AST::List) {
-    return false;
-  }
-  for (const auto &item : reqProp->getChildren()) {
-    std::string rName = stripQualifier(ASTQuery::getNodeName(item));
-    if (rName.rfind("_Pio", 0) == 0) {
-      return true;
-    }
-  }
-  return false;
+  return isHw && instructionMemoryOf(domainDecl, tree) != nullptr;
 }
 
 PioProgram
@@ -182,18 +220,10 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
   }
   prog.domainName = domainDecl->getName();
 
-  if (auto reqProp = domainDecl->getPropertyValue("requiresResources")) {
-    if (reqProp->getNodeType() == AST::List) {
-      for (const auto &item : reqProp->getChildren()) {
-        std::string rName = stripQualifier(ASTQuery::getNodeName(item));
-        if (rName == "_Pio0_Sm1") {
-          prog.stateMachine = 1;
-        } else if (rName == "_Pio0_Sm2") {
-          prog.stateMachine = 2;
-        } else if (rName == "_Pio0_Sm3") {
-          prog.stateMachine = 3;
-        }
-      }
+  for (const auto &res : heldResources(domainDecl, tree)) {
+    int64_t sm = intProperty(res, "pioStateMachine");
+    if (sm >= 0) {
+      prog.stateMachine = static_cast<uint8_t>(sm);
     }
   }
 
@@ -213,16 +243,13 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
       if (dom != prog.domainName) {
         continue;
       }
-      bool mapped = false;
+      // A signal that lists a scratch-register resource lives in it
       if (auto resProp = decl->getPropertyValue("resources")) {
         auto checkR = [&](const ASTNode &r) {
-          std::string rn = stripQualifier(ASTQuery::getNodeName(r));
-          if (rn == "_PioRegX") {
-            scratchRegMap[decl->getName()] = 1;
-            mapped = true;
-          } else if (rn == "_PioRegY") {
-            scratchRegMap[decl->getName()] = 2;
-            mapped = true;
+          auto res = ASTQuery::findDeclarationForNode(r, {}, tree);
+          int64_t reg = res ? intProperty(res, "pioScratchRegister") : -1;
+          if (reg > 0) {
+            scratchRegMap[decl->getName()] = static_cast<uint8_t>(reg);
           }
         };
         if (resProp->getNodeType() == AST::List) {
@@ -231,13 +258,6 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
           }
         } else {
           checkR(resProp);
-        }
-      }
-      if (!mapped) {
-        if (decl->getName() == "X" || decl->getName() == "RegX") {
-          scratchRegMap[decl->getName()] = 1;
-        } else if (decl->getName() == "Y" || decl->getName() == "RegY") {
-          scratchRegMap[decl->getName()] = 2;
         }
       }
     }
@@ -419,28 +439,29 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
         continue;
       }
       auto fn = std::static_pointer_cast<FunctionNode>(member);
-      std::string name = stripQualifier(fn->getName());
+      // The instruction comes from the declaration (processing:
+      // "llvm::pio pull"; a GPIO write sets pins), not the call's name
+      const std::string op = CodeAnalysis::pioOperation(fn, {}, tree);
       uint8_t ds = computeDelaySideSet(fn);
       ASTNode prevNode = (i > 0) ? chain[i - 1] : nullptr;
 
-      if (name == "PioPull") {
+      if (op == "pull") {
         bool block = readBoolProp(fn, "block", true);
         bool ifEmpty = readBoolProp(fn, "ifEmpty", false);
         prog.instructions.push_back(encodePull(ifEmpty, block, ds));
-      } else if (name == "PioPush") {
+      } else if (op == "push") {
         bool block = readBoolProp(fn, "block", true);
         bool ifFull = readBoolProp(fn, "ifFull", false);
         prog.instructions.push_back(encodePush(ifFull, block, ds));
-      } else if (name == "PioShiftOut") {
+      } else if (op == "out") {
         uint8_t bits =
             static_cast<uint8_t>(std::clamp<int64_t>(readIntProp(fn, "bits", 1), 1, 32));
         prog.instructions.push_back(encodeOut(/*PINS=*/0, bits, ds));
-      } else if (name == "PioShiftIn") {
+      } else if (op == "in") {
         uint8_t bits =
             static_cast<uint8_t>(std::clamp<int64_t>(readIntProp(fn, "bits", 1), 1, 32));
         prog.instructions.push_back(encodeIn(/*PINS=*/0, bits, ds));
-      } else if (name == "PioSetPins" || name == "DigitalOut" ||
-                 name == "Led" || name == "_GpioWrite") {
+      } else if (op == "set") {
         int64_t val = 0;
         if (prevNode && prevNode->getNodeType() == AST::Int) {
           val = std::static_pointer_cast<ValueNode>(prevNode)->getIntValue();
@@ -451,7 +472,7 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
         }
         prog.instructions.push_back(
             encodeSet(/*PINS=*/0, static_cast<uint8_t>(val & 0x1F), ds));
-      } else if (name == "PioDelay") {
+      } else if (op == "delay") {
         int64_t cycles = readIntProp(fn, "cycles", -1);
         if (cycles < 0 && prevNode && prevNode->getNodeType() == AST::Int) {
           cycles = std::static_pointer_cast<ValueNode>(prevNode)->getIntValue();
@@ -465,7 +486,7 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
           delayBits = ds;
         }
         prog.instructions.push_back(encodeNop(delayBits));
-      } else if (name == "PioWaitPin") {
+      } else if (op == "wait") {
         bool polarity = true;
         if (prevNode && prevNode->getNodeType() == AST::Switch) {
           polarity =
@@ -478,7 +499,7 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
             static_cast<uint8_t>(readIntProp(fn, "pin", 0) & 0x1F);
         prog.instructions.push_back(
             encodeWait(polarity, /*PIN=*/1, pinIdx, ds));
-      } else if (name == "PioIrq") {
+      } else if (op == "irq") {
         int64_t idx = 0;
         if (prevNode && prevNode->getNodeType() == AST::Int) {
           idx = std::static_pointer_cast<ValueNode>(prevNode)->getIntValue();
@@ -551,12 +572,16 @@ PioEncoder::compileDomain(const std::shared_ptr<DeclarationNode> &domainDecl,
                      : static_cast<uint8_t>(
                            std::min<size_t>(prog.instructions.size() - 1, 31));
 
-  if (prog.instructions.size() > 32 && errors) {
+  auto memory = instructionMemoryOf(domainDecl, tree);
+  const int64_t slots = memory ? intProperty(memory, "instructionMemory") : 0;
+  if (memory && static_cast<int64_t>(prog.instructions.size()) > slots &&
+      errors) {
     LangError err;
     err.type = LangError::PioInstructionOverflow;
     domainDecl->copyLocationTo(err);
     err.errorTokens = {prog.domainName,
-                       std::to_string(prog.instructions.size()), "_Pio0"};
+                       std::to_string(prog.instructions.size()),
+                       memory->getName(), std::to_string(slots)};
     errors->push_back(err);
   }
 

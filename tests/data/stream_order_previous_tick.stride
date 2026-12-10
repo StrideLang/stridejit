@@ -1,0 +1,18 @@
+# Text order means something: the second stream reads X above the stream
+# that writes it, so it sees the previous tick's X. The scheduler must not
+# move "5.0 >> X" above it, although that stream depends on nothing.
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    substitutions: [ ]
+    domainIncludes: []
+    outputs: [ signal C { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+signal B { domain: RootDomain type: Real default: 0.0 }
+signal X { domain: RootDomain type: Real default: 0.0 }
+
+1.0 >> B;
+B + X >> C;
+5.0 >> X;

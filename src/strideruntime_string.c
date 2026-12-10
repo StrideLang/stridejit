@@ -30,6 +30,8 @@
  *                           avr-libc's dtostrf/dtostre
  *   STRIDE_RT_REAL_IS_FLOAT Real is float on this target (FormatArg.realVal
  *                           and parse_real use float)
+ *   STRIDE_RT_INT_IS_INT16  Int is 16 bits on this target: the functions
+ *                           that take or return an Int use int16_t
  *
  * Numbers are always read and written with '.' as the decimal separator,
  * whatever locale the host process has set.
@@ -74,6 +76,16 @@
 typedef float stride_real_t;
 #else
 typedef double stride_real_t;
+#endif
+
+/* A Stride Int at the call boundary: what the platformModules declare as Int
+ * arrives and leaves in this type. */
+#ifdef STRIDE_RT_INT_IS_INT16
+typedef int16_t stride_int_t;
+#define STRIDE_INT_MIN INT16_MIN
+#else
+typedef int32_t stride_int_t;
+#define STRIDE_INT_MIN INT32_MIN
 #endif
 
 typedef struct StrideString {
@@ -353,7 +365,8 @@ STRIDE_EXPORT stride_status_t __stride_rt_string_store(StrideString *slot,
 }
 
 STRIDE_EXPORT void __stride_rt_string_substring(const StrideString *src,
-                                                 int32_t start, int32_t len,
+                                                 stride_int_t start,
+                                                 stride_int_t len,
                                                  StrideString *out) {
   if (!out) {
     return;
@@ -418,13 +431,13 @@ STRIDE_EXPORT void __stride_rt_string_trim(const StrideString *src,
   __stride_rt_string_trim_right(&left, chars, out);
 }
 
-STRIDE_EXPORT int32_t __stride_rt_string_find(const StrideString *haystack,
-                                               const StrideString *needle,
-                                               int32_t start) {
-  return find_from(haystack, needle, start);
+STRIDE_EXPORT stride_int_t __stride_rt_string_find(
+    const StrideString *haystack, const StrideString *needle,
+    stride_int_t start) {
+  return (stride_int_t)find_from(haystack, needle, start);
 }
 
-STRIDE_EXPORT int32_t __stride_rt_string_find_last(
+STRIDE_EXPORT stride_int_t __stride_rt_string_find_last(
     const StrideString *haystack, const StrideString *needle) {
   if (is_empty(haystack) || is_empty(needle) ||
       needle->length > haystack->length) {
@@ -480,8 +493,8 @@ STRIDE_EXPORT bool __stride_rt_string_equal(const StrideString *a,
   return memcmp(a->data, b->data, (size_t)a->length) == 0;
 }
 
-STRIDE_EXPORT int32_t __stride_rt_string_compare(const StrideString *a,
-                                                  const StrideString *b) {
+STRIDE_EXPORT stride_int_t __stride_rt_string_compare(const StrideString *a,
+                                                      const StrideString *b) {
   if (!a && !b) {
     return 0;
   }
@@ -504,8 +517,9 @@ STRIDE_EXPORT int32_t __stride_rt_string_compare(const StrideString *a,
   return 0;
 }
 
-STRIDE_EXPORT int32_t __stride_rt_string_length(const StrideString *str) {
-  return (!str || !str->data || str->length < 0) ? 0 : str->length;
+STRIDE_EXPORT stride_int_t __stride_rt_string_length(const StrideString *str) {
+  return (stride_int_t)((!str || !str->data || str->length < 0) ? 0
+                                                                 : str->length);
 }
 
 STRIDE_EXPORT bool __stride_rt_string_is_empty(const StrideString *str) {
@@ -522,8 +536,8 @@ static void set_status(stride_status_t *status, stride_status_t value) {
  * digits is ignored. Returns defaultVal, with status Invalid, when there are
  * no digits, and with status OutOfRange when the number does not fit in 32
  * bits. */
-STRIDE_EXPORT int32_t __stride_rt_string_parse_int(const StrideString *str,
-                                                    int32_t defaultVal,
+STRIDE_EXPORT stride_int_t __stride_rt_string_parse_int(const StrideString *str,
+                                                        stride_int_t defaultVal,
                                                     stride_status_t *status) {
   set_status(status, STRIDE_STATUS_OK);
   if (is_empty(str)) {
@@ -541,16 +555,16 @@ STRIDE_EXPORT int32_t __stride_rt_string_parse_int(const StrideString *str,
     negative = *p == '-';
     ++p;
   }
-  /* Accumulate as a negative number so INT32_MIN fits. */
-  int32_t value = 0;
+  /* Accumulate as a negative number so the smallest Int fits. */
+  stride_int_t value = 0;
   bool anyDigit = false;
   while (p < end && *p >= '0' && *p <= '9') {
-    int32_t digit = *p - '0';
-    if (value < (INT32_MIN + digit) / 10) {
+    stride_int_t digit = (stride_int_t)(*p - '0');
+    if (value < (STRIDE_INT_MIN + digit) / 10) {
       set_status(status, STRIDE_STATUS_OUT_OF_RANGE);
       return defaultVal;
     }
-    value = value * 10 - digit;
+    value = (stride_int_t)(value * 10 - digit);
     anyDigit = true;
     ++p;
   }
@@ -559,11 +573,11 @@ STRIDE_EXPORT int32_t __stride_rt_string_parse_int(const StrideString *str,
     return defaultVal;
   }
   if (!negative) {
-    if (value == INT32_MIN) {
+    if (value == STRIDE_INT_MIN) {
       set_status(status, STRIDE_STATUS_OUT_OF_RANGE);
       return defaultVal;
     }
-    value = -value;
+    value = (stride_int_t)-value;
   }
   return value;
 }
@@ -690,7 +704,7 @@ static bool token_at_visit(void *context, int32_t index,
 
 STRIDE_EXPORT void __stride_rt_string_token_at(const StrideString *src,
                                                 const StrideString *delim,
-                                                int32_t index,
+                                                stride_int_t index,
                                                 StrideString *out) {
   if (!out) {
     return;
@@ -703,9 +717,9 @@ STRIDE_EXPORT void __stride_rt_string_token_at(const StrideString *src,
   for_each_token(src, delim, token_at_visit, &context);
 }
 
-STRIDE_EXPORT int32_t __stride_rt_string_token_count(
+STRIDE_EXPORT stride_int_t __stride_rt_string_token_count(
     const StrideString *src, const StrideString *delim) {
-  return for_each_token(src, delim, NULL, NULL);
+  return (stride_int_t)for_each_token(src, delim, NULL, NULL);
 }
 
 STRIDE_EXPORT stride_status_t __stride_rt_string_concat_n(const StrideString *views,
@@ -750,7 +764,7 @@ STRIDE_EXPORT stride_status_t __stride_rt_string_concat_n(const StrideString *vi
 }
 
 STRIDE_EXPORT stride_status_t __stride_rt_string_repeat(const StrideString *str,
-                                              int32_t count, char *scratch,
+                                              stride_int_t count, char *scratch,
                                               int32_t capacity,
                                               StrideString *out) {
   if (!out) {

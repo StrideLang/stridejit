@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <set>
+#include <sstream>
 
 #include "stride/parser/ast.h"
 #include "stride/parser/declarationnode.h"
@@ -164,6 +166,84 @@ TEST(StrideEnvironmentTest, EmitCHeaderAndObjectFile) {
   EXPECT_GT(std::filesystem::file_size(objPathArm), 0);
 
   std::filesystem::remove_all(tempDir);
+}
+
+// Every library file validates as a program of its own, so each of its
+// declarations is checked, not only those some test uses. On its own a file
+// lacks two kinds of names, the only errors allowed:
+//   - modules of its package, which a program gets with the package's import
+//   - platform modules that only some frameworks provide (I2C), or none yet
+//     (those files say so)
+TEST(StrideEnvironmentTest, EveryLibraryFileValidates) {
+  const std::set<std::string> namesFromContext = {
+      // Dsp
+      "BiQuad", "Section", "Oscillator",
+      // The I2C frameworks (AVR, STM32, Pico)
+      "__I2cWriteByte", "__I2cReadByte", "__I2cWriteReg8", "__I2cReadReg8",
+      "__I2cReadReg16",
+      // Not available yet
+      "__DebugPrint", "__ExitDomain", "__ConsolePrint", "__ConsolePrintln",
+      "__ConsoleLog", "__MidiNoteOut", "__MidiNoteIn", "__MidiCcOut",
+      "__MidiCcIn", "__OscIn", "__OscOut", "__SerialOut", "__SerialIn",
+      "_SerialPrintModule"};
+  // The errors a log reports that aren't one of those names
+  auto unexplainedErrors = [&](const std::string &logs) {
+    std::vector<std::string> unexplained;
+    std::istringstream lines(logs);
+    std::string line;
+    const std::string undeclared = "Undeclared Symbol '";
+    while (std::getline(lines, line)) {
+      const bool isDiagnostic = line.find("Line ") != std::string::npos &&
+                                line.find(" : ") != std::string::npos;
+      if (!isDiagnostic || line.find("Warning") != std::string::npos) {
+        continue;
+      }
+      auto at = line.find(undeclared);
+      if (at != std::string::npos) {
+        at += undeclared.size();
+        const std::string name = line.substr(at, line.find('\'', at) - at);
+        if (namesFromContext.count(name)) {
+          continue;
+        }
+      }
+      unexplained.push_back(line);
+    }
+    return unexplained;
+  };
+  const std::filesystem::path libraryDir =
+      std::filesystem::path(strd::ASTFunctions::getDefaultStrideRoot()) /
+      "library" / "1.0";
+  ASSERT_TRUE(std::filesystem::is_directory(libraryDir)) << libraryDir;
+  std::vector<std::filesystem::path> files;
+  for (const auto &entry :
+       std::filesystem::recursive_directory_iterator(libraryDir)) {
+    const auto relative =
+        std::filesystem::relative(entry.path(), libraryDir).generic_string();
+    if (entry.is_regular_file() && entry.path().extension() == ".stride" &&
+        relative.rfind("tests/", 0) != 0 && relative.rfind("doc/", 0) != 0) {
+      files.push_back(entry.path());
+    }
+  }
+  ASSERT_GT(files.size(), 50u);
+  for (const auto &file : files) {
+    strd::Logger::startBuffering();
+    auto tree = strd::AST::parseFile(file.generic_string().c_str());
+    bool ok = tree != nullptr;
+    if (ok) {
+      strd::StrideEnvironment env;
+      ok = env.prepareTree(tree);
+    }
+    const std::string logs = strd::Logger::getBufferedOutput();
+    if (ok) {
+      continue;
+    }
+    ASSERT_NE(tree, nullptr) << file.generic_string() << "\n" << logs;
+    const auto unexplained = unexplainedErrors(logs);
+    EXPECT_TRUE(unexplained.empty() &&
+                logs.find("Undeclared Symbol") != std::string::npos)
+        << file.generic_string() << "\n"
+        << (unexplained.empty() ? logs : unexplained.front());
+  }
 }
 
 // ============================================================================

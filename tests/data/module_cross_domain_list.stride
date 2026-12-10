@@ -1,0 +1,39 @@
+# A module stream whose source is a list with an entity from another domain:
+# [Frequency, 0.5] >> Max() >> Safe, Frequency in the frequency port's
+# domain (here a constant, so none) and Safe in the output's. The list is
+# read where Max() runs; generated in Frequency's domain, Max() had no input.
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    substitutions: [ ]
+    domainIncludes: []
+    outputs: [ signal Out { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module PickMax {
+    ports: [
+        mainOutputPort OutputPort { name: "output" entity: Output },
+        propertyInputPort FrequencyPort { name: "frequency" entity: Frequency }
+    ]
+    entities: [
+        signal Output { type: OutputPort.type default: 0.0 },
+        signal Frequency {
+            type: OutputPort.type
+            default: 220.0
+            rate: FrequencyPort.rate
+            domain: FrequencyPort.domain
+        },
+        signal Safe {
+            type: OutputPort.type
+            rate: OutputPort.rate
+            domain: OutputPort.domain
+        }
+    ]
+    streams: [
+        [Frequency, 0.5] >> Max() >> Safe;
+        Safe >> Output;
+    ]
+}
+
+PickMax(frequency: 3.0) >> Out;
