@@ -1,0 +1,31 @@
+# Which tick's value a stream sees when it reads an entity written at
+# another rate (doc/compiler/stream-order-plan.md, step 6).
+# Every signal has an explicit rate, so no rate is propagated along a
+# stream: each stream runs at the rate of what it writes.
+
+_domainDefinition RateDom { rate: 100 }
+
+# Domain rate: Tick counts the domain's ticks, 1 on the first
+signal Tick { type: Int default: 0 rate: 100 domain: RateDom }
+
+# 25 Hz, written from Tick: runs on ticks 1, 5, 9 (every 4th, from the first)
+signal Slow { type: Int default: 0 rate: 25 domain: RateDom }
+signal SlowSeenAbove { type: Int default: 0 rate: 100 domain: RateDom }
+signal SlowSeenBelow { type: Int default: 0 rate: 100 domain: RateDom }
+
+# 400 Hz: runs 4 times in each domain tick
+signal Fast { type: Int default: 0 rate: 400 domain: RateDom }
+signal FastSeenAbove { type: Int default: 0 rate: 100 domain: RateDom }
+signal FastSeenBelow { type: Int default: 0 rate: 100 domain: RateDom }
+
+# 25 Hz reading the domain-rate Tick
+signal TickSeenBySlow { type: Int default: 0 rate: 25 domain: RateDom }
+
+Tick + 1 >> Tick;
+Slow >> SlowSeenAbove;
+Fast >> FastSeenAbove;
+Tick >> Slow;
+Fast + 1 >> Fast;
+Slow >> SlowSeenBelow;
+Fast >> FastSeenBelow;
+Tick >> TickSeenBySlow;

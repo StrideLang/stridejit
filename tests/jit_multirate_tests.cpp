@@ -82,4 +82,40 @@ TEST(JITMultiRateTest, MultiRateProcessing) {
             1);
 }
 
+TEST(JITMultiRateTest, ReadsAcrossRates) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "stream_order_rates.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto state = strenv.allocateSharedState("RateDom");
+  ASSERT_NE(state.get(), nullptr);
+  void *args[] = {state.get()};
+  strenv.invoke("RateDom_init", args);
+  auto var = [&](const std::string &name) -> int32_t {
+    return strenv.getStateVar(state.get(), name, std::nullopt, "RateDom")
+        .value_or(-1);
+  };
+  // Slow (25 Hz) runs on ticks 1, 5, 9 and holds its value between.
+  // Read at 100 Hz below its writer: the value of its last run, 0 to 3
+  // ticks old. Read above its writer: 1 to 4 ticks old.
+  const std::vector<int32_t> slow = {1, 1, 1, 1, 5, 5, 5, 5, 9};
+  const std::vector<int32_t> slowAbove = {0, 1, 1, 1, 1, 5, 5, 5, 5};
+  // Fast (400 Hz) runs 4 times a tick. Read at 100 Hz below its writer:
+  // the last of the 4 values; above it: the last of the previous tick's.
+  const std::vector<int32_t> fastAbove = {0, 4, 8, 12, 16, 20, 24, 28, 32};
+  for (int tick = 1; tick <= 9; ++tick) {
+    strenv.invoke("RateDom_process", args);
+    const size_t i = static_cast<size_t>(tick - 1);
+    EXPECT_EQ(var("Tick"), tick);
+    EXPECT_EQ(var("Slow"), slow[i]) << "tick " << tick;
+    EXPECT_EQ(var("SlowSeenBelow"), slow[i]) << "tick " << tick;
+    EXPECT_EQ(var("SlowSeenAbove"), slowAbove[i]) << "tick " << tick;
+    EXPECT_EQ(var("FastSeenBelow"), 4 * tick) << "tick " << tick;
+    EXPECT_EQ(var("FastSeenAbove"), fastAbove[i]) << "tick " << tick;
+    // A 25 Hz reader below the domain-rate writer samples this tick's
+    // value on the ticks it runs
+    EXPECT_EQ(var("TickSeenBySlow"), slow[i]) << "tick " << tick;
+  }
+}
+
 } // namespace
