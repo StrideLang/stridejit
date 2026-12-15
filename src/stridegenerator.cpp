@@ -698,13 +698,92 @@ buildSubdomainCallExpr(const ParentTickedSubdomain &sub,
 
 } // namespace
 
+namespace {
+std::shared_ptr<DeclarationNode>
+findPlatformEntityTypeDecl(const std::shared_ptr<DeclarationNode> &decl,
+                           const ScopeStack &scope, const ASTNode &tree) {
+  if (!decl) {
+    return nullptr;
+  }
+  auto typeDecl =
+      ASTQuery::findTypeDeclarationByName(decl->getEntityType(), scope, tree);
+  if (typeDecl && typeDecl->getEntityType() == "platformEntity") {
+    return typeDecl;
+  }
+  return nullptr;
+}
+
+bool platformEntityHasOutputs(
+    const std::shared_ptr<DeclarationNode> &typeDecl) {
+  if (!typeDecl) {
+    return false;
+  }
+  auto outputs = typeDecl->getPropertyValue("outputs");
+  return outputs && outputs->getNodeType() == AST::List &&
+         !outputs->getChildren().empty();
+}
+
+std::unique_ptr<CallExprAST>
+buildPlatformEntityCall(const std::shared_ptr<DeclarationNode> &typeDecl,
+                        std::vector<std::unique_ptr<ExprAST>> inArgs,
+                        StrideCompiler &state,
+                        std::vector<llvm::Function *> *outExternalFunctions) {
+  if (!typeDecl) {
+    return nullptr;
+  }
+  auto it = state.functionMap.find(typeDecl->getName());
+  if (it == state.functionMap.end() || it->second.empty()) {
+    return nullptr;
+  }
+  const auto &externFunc = it->second.front();
+  auto externCall = parseExternalCallTemplate(externFunc.name);
+  if (!externCall) {
+    return nullptr;
+  }
+  const std::string &fnName = externCall->symbol;
+  if (!state.TheModule->getFunction(fnName)) {
+    auto *ft = externFunc.llvmFunctionType;
+    auto *newFunc = llvm::Function::Create(
+        ft, llvm::Function::ExternalLinkage, fnName, *state.TheModule);
+    for (unsigned p = 0; p < ft->getNumParams(); ++p) {
+      if (ft->getParamType(p)->isIntegerTy(1)) {
+        newFunc->addParamAttr(p, llvm::Attribute::ZExt);
+      }
+    }
+    if (ft->getReturnType()->isIntegerTy(1)) {
+      newFunc->addRetAttr(llvm::Attribute::ZExt);
+    }
+    if (outExternalFunctions) {
+      outExternalFunctions->push_back(newFunc);
+    }
+  }
+  std::vector<llvm::Type *> inArgTypes;
+  if (externFunc.llvmFunctionType) {
+    for (auto *p : externFunc.llvmFunctionType->params()) {
+      inArgTypes.push_back(p);
+    }
+  }
+  auto call = std::make_unique<CallExprAST>(
+      fnName, std::vector<std::unique_ptr<ExprAST>>{}, std::move(inArgs),
+      std::vector<std::unique_ptr<ExprAST>>{},
+      std::vector<std::unique_ptr<ExprAST>>{},
+      std::vector<std::unique_ptr<ExprAST>>{},
+      std::vector<std::unique_ptr<ExprAST>>{},
+      std::vector<llvm::Type *>{}, std::move(inArgTypes),
+      std::vector<llvm::Type *>{}, state.getName());
+  call->callType = CallableType::External;
+  return call;
+}
+} // namespace
+
 void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
                               StrideCompiler &state) {
   for (const auto &node : tree->getChildren()) {
     if (node->getNodeType() == AST::Declaration ||
         node->getNodeType() == AST::ArrayDeclaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "platformModule") {
+      if (decl->getEntityType() == "platformModule" ||
+          decl->getEntityType() == "platformEntity") {
         StrideGenerator::generatePlatformFunctionSignature(
             decl, scope.back().second, state);
       }
@@ -1549,6 +1628,9 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
       if (node->getNodeType() == AST::Declaration ||
           node->getNodeType() == AST::ArrayDeclaration) {
         auto decl = std::static_pointer_cast<DeclarationNode>(node);
+        if (findPlatformEntityTypeDecl(decl, scope, tree)) {
+          continue;
+        }
         auto domainNode = decl->getPropertyValue("domain");
         auto defaultValueNode = decl->getPropertyValue("default");
         if (defaultValueNode && domainNode &&
@@ -3895,13 +3977,86 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
       }
       // TODO accumulate read and write variables for switch, expressions,
       // lists and function arguments if on root namespace
-      if (current == stream->getLeft()) {
+      auto platformEntityType = findPlatformEntityTypeDecl(decl, scope, tree);
+      if (platformEntityType) {
+        if (platformEntityHasOutputs(platformEntityType) &&
+            (prev == nullptr || current == stream->getLeft())) {
+          std::vector<std::unique_ptr<ExprAST>> inArgs;
+          if (current->getNodeType() == AST::Array) {
+            auto arr = std::static_pointer_cast<ArrayNode>(current);
+            if (arr->index() && arr->index()->getNodeType() == AST::List) {
+              for (const auto &idx : arr->index()->getChildren()) {
+                if (auto idxExpr = createExpr(idx)) {
+                  inArgs.push_back(std::move(idxExpr));
+                }
+              }
+            }
+          }
+          if (auto call = buildPlatformEntityCall(
+                  platformEntityType, std::move(inArgs), state,
+                  &generated[domainName].externalFunctions)) {
+            if (stream) {
+              call->setLocationFrom(stream);
+            }
+            generated[domainName].expr.push_back(std::move(call));
+          }
+          continue;
+        }
+      } else if (current == stream->getLeft()) {
         generated[domainName].readVariables.push_back(current);
         if (isTriggeredReactionStream) {
           continue;
         }
       } else {
         generated[domainName].writeVariables.push_back(current);
+      }
+      if (platformEntityType && !platformEntityHasOutputs(platformEntityType) &&
+          prev && prev->getNodeType() == AST::Function) {
+        if (!generated[domainName].expr.empty()) {
+          std::vector<std::unique_ptr<ExprAST>> inArgs;
+          if (current->getNodeType() == AST::Array) {
+            auto arr = std::static_pointer_cast<ArrayNode>(current);
+            if (arr->index() && arr->index()->getNodeType() == AST::List) {
+              for (const auto &idx : arr->index()->getChildren()) {
+                if (auto idxExpr = createExpr(idx)) {
+                  inArgs.push_back(std::move(idxExpr));
+                }
+              }
+            }
+          }
+          auto *backCall = dynamic_cast<CallExprAST *>(
+              generated[domainName].expr.back().get());
+          if (backCall && !backCall->OutArgs.empty()) {
+            std::unique_ptr<ExprAST> outVal;
+            if (auto *outVar = dynamic_cast<VariableExprAST *>(
+                    backCall->OutArgs[0].get())) {
+              outVal = std::make_unique<VariableExprAST>(outVar->getName(),
+                                                         outVar->getIndices());
+            }
+            if (outVal) {
+              inArgs.push_back(std::move(outVal));
+              if (auto call = buildPlatformEntityCall(
+                      platformEntityType, std::move(inArgs), state,
+                      &generated[domainName].externalFunctions)) {
+                if (stream) {
+                  call->setLocationFrom(stream);
+                }
+                generated[domainName].expr.push_back(std::move(call));
+              }
+            }
+          } else {
+            inArgs.push_back(std::move(generated[domainName].expr.back()));
+            if (auto call = buildPlatformEntityCall(
+                    platformEntityType, std::move(inArgs), state,
+                    &generated[domainName].externalFunctions)) {
+              if (stream) {
+                call->setLocationFrom(stream);
+              }
+              generated[domainName].expr.back() = std::move(call);
+            }
+          }
+        }
+        continue;
       }
       if (prev && prev->getNodeType() == AST::Function) {
         // TODO do we need to process again here?
@@ -3959,7 +4114,26 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
             prev && prev->getNodeType() == AST::MemberAccess
                 ? std::static_pointer_cast<MemberAccessNode>(prev)
                 : nullptr;
-        if (decl && decl->getEntityType() == "buffer") {
+        if (platformEntityType &&
+            !platformEntityHasOutputs(platformEntityType)) {
+          std::vector<std::unique_ptr<ExprAST>> inArgs;
+          if (current->getNodeType() == AST::Array) {
+            auto arr = std::static_pointer_cast<ArrayNode>(current);
+            if (arr->index() && arr->index()->getNodeType() == AST::List) {
+              for (const auto &idx : arr->index()->getChildren()) {
+                if (auto idxExpr = createExpr(idx)) {
+                  inArgs.push_back(std::move(idxExpr));
+                }
+              }
+            }
+          }
+          inArgs.push_back(std::move(generated[domainName].expr.back()));
+          if (auto call = buildPlatformEntityCall(
+                  platformEntityType, std::move(inArgs), state,
+                  &generated[domainName].externalFunctions)) {
+            generated[domainName].expr.back() = std::move(call);
+          }
+        } else if (decl && decl->getEntityType() == "buffer") {
           state.bufferDomains[decl->getName()] = domainName;
           auto spec = BufferSpec::fromDeclaration(decl, tree);
           if (spec.mode == BufferSpec::Mode::Table) {
@@ -4387,8 +4561,23 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         }
       }
 
-      if (next && next->getNodeType() == AST::Function && !nextIsReaction) {
-        auto nextFunc = std::static_pointer_cast<FunctionNode>(next);
+      bool nextIsPlatformEntitySink = false;
+      std::shared_ptr<DeclarationNode> nextPlatformEntityType;
+      if (next && (next->getNodeType() == AST::Array ||
+                   next->getNodeType() == AST::Entity)) {
+        auto nextEntDecl = ASTQuery::findDeclarationForNode(next, scope, tree);
+        if (auto peType = findPlatformEntityTypeDecl(nextEntDecl, scope, tree);
+            peType && !platformEntityHasOutputs(peType)) {
+          nextIsPlatformEntitySink = true;
+          nextPlatformEntityType = peType;
+        }
+      }
+
+      if ((next && next->getNodeType() == AST::Function && !nextIsReaction) ||
+          nextIsPlatformEntitySink) {
+        auto nextFunc = next->getNodeType() == AST::Function
+                            ? std::static_pointer_cast<FunctionNode>(next)
+                            : nullptr;
         // 1. Resolve output type of current func
         llvm::Type *outType = nullptr;
         std::string outTypeStr;
@@ -4446,12 +4635,28 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         // 2. Resolve expected input type of downstream nextFunc
         llvm::Type *inType = nullptr;
         std::string inTypeStr;
-        auto nextDecls = ASTQuery::findAllDeclarations(
-            nextFunc->getName(), scope, tree, nextFunc->getNamespaceList());
-        auto nextDecl =
-            CodeAnalysis::matchDefinitionToTypes(nextDecls, nextFunc, scope, tree);
-        if (!nextDecl && !nextDecls.empty()) {
-          nextDecl = nextDecls.front();
+        std::shared_ptr<DeclarationNode> nextDecl;
+        if (nextFunc) {
+          auto nextDecls = ASTQuery::findAllDeclarations(
+              nextFunc->getName(), scope, tree, nextFunc->getNamespaceList());
+          nextDecl = CodeAnalysis::matchDefinitionToTypes(nextDecls, nextFunc,
+                                                          scope, tree);
+          if (!nextDecl && !nextDecls.empty()) {
+            nextDecl = nextDecls.front();
+          }
+        } else if (nextPlatformEntityType) {
+          auto inputsList = nextPlatformEntityType->getPropertyValue("inputs");
+          if (inputsList && inputsList->getNodeType() == AST::List &&
+              inputsList->getChildren().size() > 1) {
+            auto valType = inputsList->getChildren()[1];
+            if (valType && valType->getNodeType() == AST::Entity) {
+              inTypeStr =
+                  std::static_pointer_cast<EntityNode>(valType)->getName();
+              if (state.typesMap.find(inTypeStr) != state.typesMap.end()) {
+                inType = state.typesMap[inTypeStr];
+              }
+            }
+          }
         }
         if (nextDecl) {
           if (nextDecl->getEntityType() == "platformModule") {
@@ -6696,7 +6901,8 @@ std::unique_ptr<FunctionAST> StrideGenerator::generateStandaloneFunction(
       if (node->getNodeType() == AST::Declaration ||
           node->getNodeType() == AST::ArrayDeclaration) {
         auto decl = std::static_pointer_cast<DeclarationNode>(node);
-        if (decl->getEntityType() == "platformModule") {
+        if (decl->getEntityType() == "platformModule" ||
+            decl->getEntityType() == "platformEntity") {
           std::vector<ASTNode> dummy;
           StrideGenerator::generatePlatformFunctionSignature(
               decl, scope.empty() ? dummy : scope.back().second, state);

@@ -525,7 +525,8 @@ bool StrideEnvironment::prepareTree(ASTNode tree) {
         continue;
       }
       auto decl = std::static_pointer_cast<DeclarationNode>(child);
-      if (decl->getEntityType() != "platformModule") {
+      if (decl->getEntityType() != "platformModule" &&
+          decl->getEntityType() != "platformEntity") {
         continue;
       }
       auto compNameProp = decl->getCompilerProperty("_component_name");
@@ -750,7 +751,8 @@ void StrideEnvironment::declarePlatformModules(
       continue;
     }
     auto decl = std::static_pointer_cast<DeclarationNode>(member);
-    if (decl->getEntityType() == "platformModule") {
+    if (decl->getEntityType() == "platformModule" ||
+        decl->getEntityType() == "platformEntity") {
       StrideGenerator::generatePlatformFunctionSignature(decl, frameworkScope,
                                                          state);
     }
@@ -1699,7 +1701,8 @@ bool StrideEnvironment::evaluateConstantFills(ASTNode root) {
       if (child->getNodeType() == AST::Declaration ||
           child->getNodeType() == AST::ArrayDeclaration) {
         auto decl = std::static_pointer_cast<DeclarationNode>(child);
-        if (decl->getEntityType() == "platformModule") {
+        if (decl->getEntityType() == "platformModule" ||
+            decl->getEntityType() == "platformEntity") {
           StrideGenerator::generatePlatformFunctionSignature(
               decl, frameworkScope, state);
         } else if (decl->getEntityType() == "constant") {
@@ -3579,7 +3582,8 @@ findPlatformModuleCalling(const std::vector<ASTNode> &trees,
         continue;
       }
       auto decl = std::static_pointer_cast<DeclarationNode>(child);
-      if (decl->getEntityType() != "platformModule") {
+      if (decl->getEntityType() != "platformModule" &&
+          decl->getEntityType() != "platformEntity") {
         continue;
       }
       auto processing = ASTQuery::stringProperty(decl, "processing");
