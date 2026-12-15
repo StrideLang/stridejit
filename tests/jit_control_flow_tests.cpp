@@ -1554,3 +1554,56 @@ TEST(JITControlFlowTest, LoopExternalCallWritesPhiVariable) {
   ASSERT_TRUE(out.has_value());
   EXPECT_EQ(*out, 12);
 }
+
+
+TEST(JITControlFlowTest, PreviousTickAndPersistentModuleState) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(
+      STRIDEJIT_TESTS_SOURCE_DIR "previous_tick_and_persistent.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+
+  // Tick 1: X starts at 0, Arr[0] starts at 0, GateSw = on with InVal = 4
+  strenv.setStateVar(statePtr.get(), "InVal", 4, std::nullopt, "RootDomain");
+  strenv.setStateVar(statePtr.get(), "GateSw", true, std::nullopt, "RootDomain");
+  strenv.invoke("RootDomain_process", args);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "SeenPrev",
+                                         std::nullopt, "RootDomain"),
+            10);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "SeenArr",
+                                         std::nullopt, "RootDomain"),
+            0);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "ModOut", std::nullopt,
+                                         "RootDomain"),
+            4);
+
+  // Tick 2: X was written to 25, Arr[0] to 42; GateSw = off with InVal = 99
+  // (Held must retain 4 via persistent: on, Acc = 4 + 4 = 8)
+  strenv.setStateVar(statePtr.get(), "InVal", 99, std::nullopt, "RootDomain");
+  strenv.setStateVar(statePtr.get(), "GateSw", false, std::nullopt,
+                     "RootDomain");
+  strenv.invoke("RootDomain_process", args);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "SeenPrev",
+                                         std::nullopt, "RootDomain"),
+            35);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "SeenArr",
+                                         std::nullopt, "RootDomain"),
+            42);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "ModOut", std::nullopt,
+                                         "RootDomain"),
+            8);
+
+  // Tick 3: GateSw = on with InVal = 10 -> Held = 10, Acc = 8 + 10 = 18
+  strenv.setStateVar(statePtr.get(), "InVal", 10, std::nullopt, "RootDomain");
+  strenv.setStateVar(statePtr.get(), "GateSw", true, std::nullopt, "RootDomain");
+  strenv.invoke("RootDomain_process", args);
+  EXPECT_EQ(*strenv.getStateVar<int32_t>(statePtr.get(), "ModOut", std::nullopt,
+                                         "RootDomain"),
+            18);
+}

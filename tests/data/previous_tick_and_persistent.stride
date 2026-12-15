@@ -1,0 +1,36 @@
+use Desktop version 1.0
+
+module HoldAndAccum {
+    ports: [
+        mainInputPort InPort { entity: In }
+        propertyInputPort GatePort { name: "gate" entity: Gate }
+        mainOutputPort OutPort { entity: Out }
+    ]
+    entities: [
+        signal In { type: Int domain: OutPort.domain }
+        switch Gate { default: off domain: OutPort.domain }
+        signal Held { type: Int default: 0 domain: OutPort.domain persistent: on }
+        signal Acc { type: Int default: 0 domain: OutPort.domain }
+        signal Out { type: Int domain: OutPort.domain }
+    ]
+    streams: [
+        Gate >> reaction { In >> Held; };
+        Acc.previous + Held >> Acc >> Out;
+    ]
+}
+
+signal X { type: Int default: 0 }
+signal SeenPrev { type: Int default: 0 }
+signal Arr[2] { type: Int default: 0 }
+signal SeenArr { type: Int default: 0 }
+signal InVal { type: Int default: 0 }
+switch GateSw { default: off }
+signal ModOut { type: Int default: 0 }
+
+X.previous + 10 >> SeenPrev;
+25 >> X;
+
+Arr.previous[0] >> SeenArr;
+42 >> Arr[0];
+
+InVal >> HoldAndAccum(gate: GateSw) >> ModOut;
