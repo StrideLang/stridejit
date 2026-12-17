@@ -1473,22 +1473,30 @@ StrideCompiler::getStateStructInfo(const std::string &name) const {
   // stateStructMap is keyed by node pointer, so its iteration order varies
   // from run to run. Exact matches must win over substring matches, otherwise
   // "PipelineDomain" can resolve to "ReactionPipelineDomain".
-  const std::string exactStructName = "struct." + name + "_state";
-  for (const auto &pair : stateStructMap) {
-    if (pair.first && ASTQuery::getNodeName(pair.first) == name) {
-      return &pair.second;
+  if (stateStructsIndexed) {
+    // The index has every exact match
+    auto it = stateStructIndex.find(name);
+    if (it != stateStructIndex.end()) {
+      return it->second;
     }
-    if (pair.second.structType) {
-      llvm::StringRef stName = pair.second.structType->getName();
-      // LLVM appends ".N" when it renames a duplicate struct type.
-      if (stName == exactStructName || stName == name ||
-#if LLVM_VERSION_MAJOR >= 16
-          stName.starts_with(exactStructName + ".")
-#else
-          stName.startswith(exactStructName + ".")
-#endif
-      ) {
+  } else {
+    const std::string exactStructName = "struct." + name + "_state";
+    for (const auto &pair : stateStructMap) {
+      if (pair.first && ASTQuery::getNodeName(pair.first) == name) {
         return &pair.second;
+      }
+      if (pair.second.structType) {
+        llvm::StringRef stName = pair.second.structType->getName();
+        // LLVM appends ".N" when it renames a duplicate struct type.
+        if (stName == exactStructName || stName == name ||
+#if LLVM_VERSION_MAJOR >= 16
+            stName.starts_with(exactStructName + ".")
+#else
+            stName.startswith(exactStructName + ".")
+#endif
+        ) {
+          return &pair.second;
+        }
       }
     }
   }
@@ -1504,6 +1512,38 @@ StrideCompiler::getStateStructInfo(const std::string &name) const {
     }
   }
   return match;
+}
+
+void StrideCompiler::indexStateStructs() {
+  // The names the search in getStateStructInfo() matches, in its order: the
+  // first struct to match a name keeps it
+  stateStructIndex.clear();
+  for (const auto &pair : stateStructMap) {
+    if (pair.first) {
+      stateStructIndex.emplace(ASTQuery::getNodeName(pair.first),
+                               &pair.second);
+    }
+    if (!pair.second.structType) {
+      continue;
+    }
+    const std::string structName = pair.second.structType->getName().str();
+    stateStructIndex.emplace(structName, &pair.second);
+    // struct.<name>_state, and struct.<name>_state.N when LLVM renamed it
+    const std::string prefix = "struct.", suffix = "_state";
+    if (structName.compare(0, prefix.size(), prefix) != 0) {
+      continue;
+    }
+    for (size_t at = structName.find(suffix, prefix.size());
+         at != std::string::npos; at = structName.find(suffix, at + 1)) {
+      const size_t end = at + suffix.size();
+      if (end == structName.size() || structName[end] == '.') {
+        stateStructIndex.emplace(
+            structName.substr(prefix.size(), at - prefix.size()),
+            &pair.second);
+      }
+    }
+  }
+  stateStructsIndexed = true;
 }
 
 const CodeAnalysis::TypeTree *
@@ -1797,6 +1837,12 @@ void StrideCompiler::buildNodeState(const CodeAnalysis::TypeTree &nodeTree) {
 
 void StrideCompiler::buildStateStructTypes(const CodeAnalysis::TypeTree &tree,
                                            ScopeStack &scope, ASTNode root) {
+  // However this returns, the index follows the map
+  struct IndexAfter {
+    StrideCompiler &compiler;
+    ~IndexAfter() { compiler.indexStateStructs(); }
+  } indexAfter{*this};
+  stateStructsIndexed = false;
   if (tree.instance &&
       (tree.instance->getNodeType() == AST::Declaration ||
        tree.instance->getNodeType() == AST::ArrayDeclaration)) {
