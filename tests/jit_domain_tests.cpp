@@ -1,7 +1,11 @@
 #include "gtest/gtest.h"
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <string>
+#include <vector>
 
 #include "stride/stridejit/strideenvironment.hpp"
 #include "llvm/Support/raw_ostream.h"
@@ -719,6 +723,78 @@ TEST(JITDomainTest, RuntimeRate) {
   timer->process(state.get());
   timer->process(state.get());
   EXPECT_NEAR(*out, std::sin(twoPi / 2000.0), 1e-9);
+}
+
+// The same program gives the same module every time. Domain states used to be
+// laid out in the order of their nodes' addresses, so two builds of one
+// program gave different firmware.
+TEST(JITDomainTest, SameProgramSameModule) {
+  std::string first;
+  std::vector<std::unique_ptr<char[]>> churn;
+  for (int run = 0; run < 12; ++run) {
+    // Nodes land at other addresses in each run.
+    for (int i = 0; i < 400 * run; ++i) {
+      churn.push_back(std::make_unique<char[]>(16 + (i * 37 + run * 101) % 600));
+    }
+    for (size_t i = run % 3; i < churn.size(); i += 3) {
+      churn[i].reset();
+    }
+    strd::StrideEnvironment strenv;
+    ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                  "domain_states_order.stride"));
+    strenv.emitDomainStateBuffers();
+    std::string ir;
+    {
+      llvm::raw_string_ostream os(ir);
+      strenv.mStrideEnv.TheModule->print(os, nullptr);
+    }
+    std::string layouts;
+    for (const auto &layout : strenv.getStateLayouts()) {
+      layouts += layout.domain + " ";
+    }
+    ir += layouts;
+    if (run == 0) {
+      first = ir;
+      size_t states = 0;
+      for (const auto &global : strenv.mStrideEnv.TheModule->globals()) {
+        states += global.getName().contains("_state") ? 1 : 0;
+      }
+      ASSERT_EQ(states, 5u) << ir;
+      // As declared
+      EXPECT_EQ(layouts, "EchoDomain BravoDomain DeltaDomain AlphaDomain "
+                         "CharlieDomain ");
+      continue;
+    }
+    ASSERT_EQ(ir, first) << "run " << run;
+  }
+}
+
+// What the domain states are kept in: lookups by node, iteration in the order
+// the nodes were added.
+TEST(JITDomainTest, NodeMapKeepsInsertionOrder) {
+  std::vector<strd::ASTNode> nodes;
+  for (int i = 0; i < 64; ++i) {
+    nodes.push_back(std::make_shared<strd::AST>());
+  }
+  // Backwards by address, so address order is never insertion order.
+  std::sort(nodes.begin(), nodes.end(),
+            [](const strd::ASTNode &a, const strd::ASTNode &b) { return b < a; });
+  strd::NodeMap<int> map;
+  for (int i = 0; i < 64; ++i) {
+    map[nodes[size_t(i)]] = i;
+  }
+  const int *seventh = &map.find(nodes[7])->second;
+  map[nodes[7]] = 70; // a known key keeps its place
+  EXPECT_EQ(*seventh, 70);
+  const strd::NodeMap<int> copy = map;
+  int at = 0;
+  for (const auto &[node, value] : copy) {
+    EXPECT_EQ(node, nodes[size_t(at)]);
+    EXPECT_EQ(value, at == 7 ? 70 : at);
+    ++at;
+  }
+  EXPECT_EQ(at, 64);
+  EXPECT_EQ(copy.find(std::make_shared<strd::AST>()), copy.end());
 }
 
 } // namespace

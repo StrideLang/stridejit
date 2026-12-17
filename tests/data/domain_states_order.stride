@@ -1,0 +1,33 @@
+# Five domains that each keep state (a counter for the half-rate signal), for
+# JITDomainTest.SameProgramSameModule: their states must be laid out in the
+# same order every time.
+
+_domainDefinition EchoDomain {
+    rate: 100
+}
+signal EchoHalf { type: Int default: 0 rate: 50 domain: EchoDomain }
+EchoHalf + 1 >> EchoHalf;
+
+_domainDefinition BravoDomain {
+    rate: 100
+}
+signal BravoHalf { type: Int default: 0 rate: 50 domain: BravoDomain }
+BravoHalf + 1 >> BravoHalf;
+
+_domainDefinition DeltaDomain {
+    rate: 100
+}
+signal DeltaHalf { type: Int default: 0 rate: 50 domain: DeltaDomain }
+DeltaHalf + 1 >> DeltaHalf;
+
+_domainDefinition AlphaDomain {
+    rate: 100
+}
+signal AlphaHalf { type: Int default: 0 rate: 50 domain: AlphaDomain }
+AlphaHalf + 1 >> AlphaHalf;
+
+_domainDefinition CharlieDomain {
+    rate: 100
+}
+signal CharlieHalf { type: Int default: 0 rate: 50 domain: CharlieDomain }
+CharlieHalf + 1 >> CharlieHalf;

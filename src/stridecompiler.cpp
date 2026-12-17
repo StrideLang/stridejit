@@ -1470,8 +1470,7 @@ StrideCompiler::getStateStructInfo(const std::string &name) const {
   if (name.empty()) {
     return nullptr;
   }
-  // stateStructMap is keyed by node pointer, so its iteration order varies
-  // from run to run. Exact matches must win over substring matches, otherwise
+  // Exact matches must win over substring matches, otherwise
   // "PipelineDomain" can resolve to "ReactionPipelineDomain".
   const std::string exactStructName = "struct." + name + "_state";
   for (const auto &pair : stateStructMap) {

@@ -24,6 +24,7 @@
 #ifndef STRIDECOMPILER_HPP
 #define STRIDECOMPILER_HPP
 
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -122,6 +123,55 @@ struct DomainArg {
 enum StrideConfig {
   NO_OPTIONS = 0x0,
   PACK_DOMAIN_FUNCTION_EXTERNAL = 0x1,
+};
+
+// A map keyed by AST node that iterates in the order nodes were added. A
+// std::map iterates by the nodes' addresses, which change from run to run, so
+// anything generated from it would too. References stay valid as it grows.
+template <typename Value> class NodeMap {
+  using Entries = std::deque<std::pair<const ASTNode, Value>>;
+
+public:
+  using iterator = typename Entries::iterator;
+  using const_iterator = typename Entries::const_iterator;
+
+  NodeMap() = default;
+  NodeMap(const NodeMap &) = default;
+  NodeMap(NodeMap &&) = default;
+  // The keys are const, so entries are swapped in rather than assigned.
+  NodeMap &operator=(NodeMap other) {
+    m_entries.swap(other.m_entries);
+    m_index.swap(other.m_index);
+    return *this;
+  }
+
+  iterator begin() { return m_entries.begin(); }
+  iterator end() { return m_entries.end(); }
+  const_iterator begin() const { return m_entries.begin(); }
+  const_iterator end() const { return m_entries.end(); }
+
+  iterator find(const ASTNode &node) {
+    auto it = m_index.find(node);
+    return it == m_index.end() ? end() : begin() + it->second;
+  }
+  const_iterator find(const ASTNode &node) const {
+    auto it = m_index.find(node);
+    return it == m_index.end() ? end() : begin() + it->second;
+  }
+
+  Value &operator[](const ASTNode &node) {
+    auto it = find(node);
+    if (it != end()) {
+      return it->second;
+    }
+    m_index.emplace(node, std::ptrdiff_t(m_entries.size()));
+    m_entries.emplace_back(node, Value());
+    return m_entries.back().second;
+  }
+
+private:
+  Entries m_entries;
+  std::map<ASTNode, std::ptrdiff_t> m_index; // into m_entries
 };
 
 class StrideCompiler {
@@ -438,7 +488,7 @@ public:
     llvm::StructType *structType{nullptr};
     llvm::Constant *defaultConstant{nullptr};
     std::map<std::string, unsigned> varIndices;
-    std::map<ASTNode, unsigned> childIndices;
+    NodeMap<unsigned> childIndices;
     std::map<std::string, std::string> varResetSignals;
 
     size_t allocSize{0};
@@ -458,7 +508,7 @@ public:
     llvm::Type *type;
     llvm::Constant *defaultVal;
   };
-  std::map<ASTNode, std::vector<DynamicDomainField>> dynamicDomainFields;
+  NodeMap<std::vector<DynamicDomainField>> dynamicDomainFields;
   // Domain whose streams push into each buffer. Its _init resets the buffer.
   std::map<std::string, std::string> bufferDomains;
   // Resolved buffer declarations, for reads such as `Buf.frame`
@@ -481,7 +531,9 @@ public:
   // that turns the switch on sets them (see BinaryExprAST '=').
   std::map<std::string, std::vector<std::string>> triggerLatches;
 
-  std::map<ASTNode, StateStructInfo> stateStructMap;
+  // In the order the states were built: emitDomainStateBuffers lays them out
+  // in this order, and a lookup by name takes the first match.
+  NodeMap<StateStructInfo> stateStructMap;
   std::map<ASTNode, llvm::GlobalVariable *> sharedModuleStateGlobals;
   std::map<std::string, std::vector<ASTNode>> sharedModuleStateOwners;
 
