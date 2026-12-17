@@ -532,7 +532,8 @@ public:
   std::map<std::string, std::vector<std::string>> triggerLatches;
 
   // In the order the states were built: emitDomainStateBuffers lays them out
-  // in this order, and a lookup by name takes the first match.
+  // in this order, and a lookup by name takes the first match. Only
+  // buildNodeState() adds to it: stateStructIndex follows it, and points into it.
   NodeMap<StateStructInfo> stateStructMap;
   std::map<ASTNode, llvm::GlobalVariable *> sharedModuleStateGlobals;
   std::map<std::string, std::vector<ASTNode>> sharedModuleStateOwners;
@@ -593,6 +594,15 @@ public:
   uint32_t m_idCounter{0};
 
 private:
+  // stateStructMap by the names getStateStructInfo() matches exactly. Reading
+  // a state variable looks its struct up, so this must be cheap, and must not
+  // write to anything shared, not even a node's reference count: programs run
+  // on several threads. Built by buildStateStructTypes(), read only after it.
+  void indexStateStructs();
+  std::unordered_map<std::string, const StateStructInfo *> stateStructIndex;
+  // False while stateStructMap changes: lookups then search it
+  bool stateStructsIndexed{false};
+
   // Type of a block declared `type: <Port>.type`, from what the instance
   // connects to that port. nullptr if it cannot be determined.
   llvm::Type *resolvePortMemberType(std::shared_ptr<MemberAccessNode> typeProp,
