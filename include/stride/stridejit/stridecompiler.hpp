@@ -478,7 +478,9 @@ public:
   std::unordered_map<std::string, llvm::Type *> typesMap;
   std::unordered_map<std::string, DataTypes::Info> dataTypes;
 
-  std::unordered_map<std::string, std::vector<DomainArg>> domainArgs;
+  // Ordered by domain name: stride_include.h declares the domains' process
+  // functions in this order, which must not depend on the standard library.
+  std::map<std::string, std::vector<DomainArg>> domainArgs;
 
   // Track pointer element types for opaque pointers (LLVM >= 17)
   std::map<llvm::Value *, llvm::Type *> pointerElementTypes;
