@@ -522,6 +522,12 @@ public:
   const std::vector<std::string> &uncheckedHostFunctions() const {
     return m_uncheckedHostFunctions;
   }
+  // For untrusted programs: compileInMemory links only the registered host
+  // functions and the few C library functions generated code calls (memcpy,
+  // libm), not any other symbol of the process. Any other external function
+  // is a compile error, or an unresolved symbol when linking a cached object.
+  void setHostFunctionsOnly(bool only) { m_hostFunctionsOnly = only; }
+  bool hostFunctionsOnly() const { return m_hostFunctionsOnly; }
   bool compileObjectToDisk(std::string path);
 
   // Ahead-Of-Time (AOT) Object & C Header Emission
@@ -652,6 +658,7 @@ private:
   // C functions callable from JIT'd code, by symbol
   std::map<std::string, HostFunction> m_hostFunctions;
   std::vector<std::string> m_uncheckedHostFunctions;
+  bool m_hostFunctionsOnly{false};
   void registerBuiltinHostFunctions();
   // Compares the module's external declarations with m_hostFunctions and
   // reports each mismatch; fills m_uncheckedHostFunctions

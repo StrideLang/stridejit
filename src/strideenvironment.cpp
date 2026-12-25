@@ -3602,6 +3602,27 @@ findPlatformModuleCalling(const std::vector<ASTNode> &trees,
   return nullptr;
 }
 
+// The C library functions generated code calls without a platformModule
+// naming them (memory intrinsics, libm calls LLVM lowers to, the stack probe
+// and 128-bit division helpers): the only process symbols an untrusted
+// program links besides the registered host functions
+bool isRuntimeSymbol(const std::string &name) {
+  static const std::set<std::string> runtime = {
+      "memcpy", "memmove", "memset", "memcmp", "__chkstk", "___chkstk_ms",
+      "__chkstk_darwin", "_fltused", "__security_cookie",
+      "__security_check_cookie", "__stack_chk_fail", "__stack_chk_guard",
+      "__divti3", "__udivti3", "__modti3", "__umodti3", "__muloti4",
+      "floor", "floorf", "ceil", "ceilf", "trunc", "truncf", "round",
+      "roundf", "rint", "rintf", "nearbyint", "nearbyintf", "fabs", "fabsf",
+      "fmod", "fmodf", "fmin", "fminf", "fmax", "fmaxf", "sqrt", "sqrtf",
+      "pow", "powf", "exp", "expf", "exp2", "exp2f", "log", "logf", "log2",
+      "log2f", "log10", "log10f", "sin", "sinf", "cos", "cosf", "tan",
+      "tanf", "asin", "asinf", "acos", "acosf", "atan", "atanf", "atan2",
+      "atan2f", "sinh", "sinhf", "cosh", "coshf", "tanh", "tanhf", "copysign",
+      "copysignf", "ldexp", "ldexpf", "frexp", "frexpf"};
+  return runtime.count(name) > 0;
+}
+
 } // namespace
 
 void StrideEnvironment::registerBuiltinHostFunctions() {
@@ -3676,6 +3697,23 @@ bool StrideEnvironment::checkHostFunctions(const llvm::Module &module) {
                 << ". Make the platformModule's inputs and outputs match the "
                    "C function."
                 << std::endl;
+  }
+  if (m_hostFunctionsOnly) {
+    for (const auto &name : m_uncheckedHostFunctions) {
+      if (isRuntimeSymbol(name)) {
+        continue;
+      }
+      ok = false;
+      std::string where;
+      if (auto decl = findPlatformModuleCalling(m_trees, name)) {
+        where = decl->getFilename() + ":" + std::to_string(decl->getLine()) +
+                ": platformModule " + decl->getName() + " ";
+      }
+      LOG_ERROR() << where << "calls " << name
+                  << ", which is not a host function: this program may "
+                     "only call registered host functions"
+                  << std::endl;
+    }
   }
   return ok;
 }
@@ -3791,9 +3829,28 @@ bool StrideEnvironment::compileInMemory() {
       }
     }
   }
+  // An untrusted program finds only the C runtime functions generated code
+  // calls in the process; registered host functions are defined below
+  llvm::orc::DynamicLibrarySearchGenerator::SymbolPredicate processSymbols;
+  if (m_hostFunctionsOnly) {
+    const char prefix = JIT->getDataLayout().getGlobalPrefix();
+    processSymbols = [prefix](const llvm::orc::SymbolStringPtr &symbol) {
+      std::string name((*symbol).begin(), (*symbol).end());
+      if (prefix != '\0' && !name.empty() && name[0] == prefix) {
+        name = name.substr(1);
+      }
+      if (isRuntimeSymbol(name)) {
+        return true;
+      }
+      LOG_ERROR() << "Not linking " << name
+                  << ": this program may only call registered host functions"
+                  << std::endl;
+      return false;
+    };
+  }
   auto librarySearch =
       llvm::orc::DynamicLibrarySearchGenerator::GetForCurrentProcess(
-          JIT->getDataLayout().getGlobalPrefix());
+          JIT->getDataLayout().getGlobalPrefix(), processSymbols);
   if (!librarySearch) {
     return false;
   }
@@ -3813,7 +3870,7 @@ bool StrideEnvironment::compileInMemory() {
   }
   JIT->getMainJITDylib().addGenerator(llvm::cantFail(
       llvm::orc::DynamicLibrarySearchGenerator::GetForCurrentProcess(
-          JIT->getDataLayout().getGlobalPrefix())));
+          JIT->getDataLayout().getGlobalPrefix(), processSymbols)));
 
   // Load any active native components into their isolated per-component JITDylibs.
   if (!m_activeComponents.empty()) {
