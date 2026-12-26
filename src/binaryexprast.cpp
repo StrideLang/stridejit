@@ -4,10 +4,12 @@
 #include <cmath>
 #include <iostream>
 #include <numeric>
+#include <typeinfo>
 #include "stride/utils/logger.h"
 
 #include "stride/stridejit/binaryexprast.hpp"
 #include "stride/stridejit/numberexprast.hpp"
+#include "stride/stridejit/functionast.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "llvm/Support/raw_ostream.h"
 
@@ -75,9 +77,74 @@ static llvm::Function *getOrCreateFunction(StrideCompiler &state) {
   return fn;
 }
 
+// A short name for an operand in the codegen trace: the variable, member or
+// literal it is, or what kind of expression it is
+static std::string describeOperand(const ExprAST *expr) {
+  if (!expr) {
+    return "<none>";
+  }
+  if (auto *var = dynamic_cast<const VariableExprAST *>(expr)) {
+    return var->getName();
+  }
+  if (auto *member = dynamic_cast<const MemberAccessAST *>(expr)) {
+    return member->getName().empty()
+               ? member->getProperty()
+               : member->getName() + "." + member->getProperty();
+  }
+  if (auto *i = dynamic_cast<const IntExprAST *>(expr)) {
+    return std::to_string(i->getValue());
+  }
+  if (auto *r = dynamic_cast<const RealExprAST *>(expr)) {
+    std::ostringstream text;
+    text << r->getValue();
+    return text.str();
+  }
+  if (auto *b = dynamic_cast<const BoolExprAST *>(expr)) {
+    return b->getValue() ? "on" : "off";
+  }
+  if (auto *call = dynamic_cast<const CallExprAST *>(expr)) {
+    return call->getCallee() + "(...)";
+  }
+  if (auto *command = dynamic_cast<const LLVMCommandAST *>(expr)) {
+    // The instruction, without the output tokens it assigns
+    std::string text = command->command;
+    size_t llvmAt = text.find("llvm::");
+    if (llvmAt != std::string::npos) {
+      text = text.substr(llvmAt);
+    }
+    size_t tokenAt = text.find(" %%");
+    if (tokenAt != std::string::npos) {
+      text = text.substr(0, tokenAt);
+    }
+    if (text.size() > 40) {
+      text = text.substr(0, 37) + "...";
+    }
+    return "{" + text + "}";
+  }
+  if (auto *str = dynamic_cast<const StringExprAST *>(expr)) {
+    return "\"" + str->getValue() + "\"";
+  }
+  if (auto *binary = dynamic_cast<const BinaryExprAST *>(expr)) {
+    return std::string("(") + binary->getOp() + ")";
+  }
+  // Any other node: its class, such as ListExprAST
+  std::string name = typeid(*expr).name();
+  size_t colon = name.rfind(':');
+  if (colon != std::string::npos) {
+    name = name.substr(colon + 1);
+  } else if (name.rfind("class ", 0) == 0) {
+    name = name.substr(6);
+  }
+  return "<" + name + ">";
+}
+
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 BinaryExprAST::codegen(StrideCompiler &state) {
-  LOG_INFO() << " == BinaryExprAST codegen " << std::string{Op} << std::endl;
+  if (Logger::isDebugEnabled()) {
+    LOG_DEBUG() << "codegen binary " << describeOperand(LHS.get()) << " "
+                << Op << " " << describeOperand(RHS.get()) << " at "
+                << locationText() << std::endl;
+  }
 
   if (state.debugEmitter && state.debugEmitter->isInitialized() && m_line > 0) {
     state.debugEmitter->emitLocation(*state.Builder, m_line, m_column);

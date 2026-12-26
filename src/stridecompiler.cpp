@@ -487,8 +487,8 @@ void StrideCompiler::createGlobal(std::shared_ptr<DeclarationNode> globalDecl) {
         Type = llvm::ArrayType::get(Type, size);
       }
     } else {
-      LOG_INFO() << " Error: Undefined size for global not possible"
-                 << std::endl;
+      LOG_ERROR() << "global " << globalDecl->getName()
+                  << ": its size is not known when compiling" << std::endl;
       return;
     }
   }
@@ -569,7 +569,8 @@ void StrideCompiler::createGlobal(std::shared_ptr<DeclarationNode> globalDecl) {
                                       : llvm::GlobalValue::UnnamedAddr::None);
   // Optional: Set data alignment for optimal CPU access
   MyGlobal->setAlignment(llvm::MaybeAlign(4));
-  LOG_INFO() << "global: " << fullName << std::endl;
+  LOG_DEBUG() << "global " << fullName << (isReadOnly ? " (constant)" : "")
+              << std::endl;
 
   m_globals[globalDecl->getName()] = {MyGlobal, Type};
 
@@ -994,7 +995,8 @@ StrideCompiler::getLLVMType(std::shared_ptr<strd::DeclarationNode> decl,
     } else if (typePropNode->getNodeType() == strd::AST::MemberAccess) {
       type = DataTypes::Real;
     } else {
-      LOG_INFO() << " : unsupported type" << std::endl;
+      LOG_DEBUG() << decl->getName() << ": type " << typePropNode->toText()
+                  << " is not a type name; using " << type << std::endl;
     }
   }
   if (decl->getEntityType() == "reaction") {
@@ -1124,7 +1126,8 @@ llvm::Type *StrideCompiler::getLLVMTypeForCodegenEntity(
         return resolved;
       }
     } else {
-      LOG_INFO() << " : unsupported type" << std::endl;
+      LOG_DEBUG() << decl->getName() << ": type " << typePropNode->toText()
+                  << " is not a type name; using " << type << std::endl;
     }
   }
   if (decl->getEntityType() == "reaction") {

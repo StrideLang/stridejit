@@ -53,6 +53,25 @@ enum class CallableType {
   LLVMCommand
 };
 
+// What a callable is, for log messages: "module", "reaction", ...
+inline const char *callableTypeName(CallableType type) {
+  switch (type) {
+  case CallableType::Module:
+    return "module";
+  case CallableType::Reaction:
+    return "reaction";
+  case CallableType::Loop:
+    return "loop";
+  case CallableType::External:
+    return "external";
+  case CallableType::DomainFunction:
+    return "domain function";
+  case CallableType::LLVMCommand:
+    return "llvm command";
+  }
+  return "callable";
+}
+
 /// PrototypeAST - This class represents the "prototype" for a function,
 /// which captures its name, and its argument names (thus implicitly the number
 /// of arguments the function takes).
@@ -163,6 +182,8 @@ public:
         PropertyArgsDataType(std::move(PropertyArgsDataType)),
         ExternalArgs(std::move(ExternalArgs)),
         PortPropArgs(std::move(PortPropArgs)), instanceName(instanceName) {}
+
+  const std::string &getCallee() const { return Callee; }
 
   std::pair<llvm::Value *, std::optional<llvm::Type *>>
   codegen(StrideCompiler &state) override;

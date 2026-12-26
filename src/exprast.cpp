@@ -19,6 +19,18 @@ void ExprAST::setLocationFrom(const std::shared_ptr<AST> &node) {
   }
 }
 
+std::string ExprAST::locationText() const {
+  if (m_line <= 0) {
+    return "?";
+  }
+  std::string text = m_relativeFilename.empty() ? "" : m_relativeFilename + ":";
+  text += std::to_string(m_line);
+  if (m_column > 0) {
+    text += ":" + std::to_string(m_column);
+  }
+  return text;
+}
+
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 StringExprAST::codegen(StrideCompiler &state) {
   llvm::Value *strGlobal =

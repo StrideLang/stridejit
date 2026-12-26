@@ -63,7 +63,9 @@ IntExprAST::codegen(StrideCompiler &state) {
                 llvm::APInt(NumBits, static_cast<int32_t>(Val), Signed)),
             llvm::Type::getInt32Ty(*state.TheContext)};
   }
-  LOG_INFO() << "IntExprAST::codegen Unsupported number of bits" << std::endl;
+  LOG_ERROR() << locationText() << ": integer literal " << Val << " has "
+              << static_cast<int>(NumBits)
+              << " bits; only 32 and 64 are supported" << std::endl;
   return {nullptr, nullptr};
 }
 

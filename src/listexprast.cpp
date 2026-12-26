@@ -108,7 +108,9 @@ ListExprAST::codegen(StrideCompiler &state) {
     }
     if (dataType.has_value()) {
       if (dataType.value() != elemLLVMType) {
-        LOG_ERROR() << "ERROR, inconsistent lists not supported" << std::endl;
+        LOG_ERROR() << locationText()
+                    << ": the values of a list must all have the same type"
+                    << std::endl;
       }
     } else {
       dataType = elemLLVMType;

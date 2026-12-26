@@ -1459,7 +1459,8 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
                 std::get<std::string>(extArg.defaultValue)));
         resetBody.push_back(std::move(varInit));
       } else {
-        LOG_ERROR() << "ERROR unexpected type for default." << std::endl;
+        LOG_ERROR() << "External variable " << extArg.name
+                    << " has a default of a type reset can't set" << std::endl;
       }
     }
 
@@ -2132,7 +2133,10 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
         indeces.push_back(
             (size_t)std::static_pointer_cast<ValueNode>(idx)->getIntValue());
       } else {
-        LOG_ERROR() << "Unsupported node type for array index.";
+        LOG_ERROR() << idx->getRelativeFilename() << ":" << idx->getLine()
+                    << ": the index of " << arrayNode->getName()
+                    << " must be a name or an integer: " << idx->toText()
+                    << std::endl;
       }
     }
     V = std::make_unique<VariableExprAST>(arrayNode->getName(), indeces);
@@ -2171,7 +2175,7 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
             std::make_unique<IntExprAST>(static_cast<int32_t>(-1)));
         setTypeCastMetadata(node, V.get());
       } else {
-        LOG_ERROR() << " Unsupported unary expression type: "
+        LOG_ERROR() << "Unsupported unary expression type: "
                     << expr->getExpressionTypeString() << std::endl;
         return nullptr;
       }
@@ -2207,7 +2211,8 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
                                           pp->getPropertyName());
     setTypeCastMetadata(node, V.get());
   } else {
-    LOG_ERROR() << " Node type not supported " << std::endl;
+    LOG_ERROR() << node->getRelativeFilename() << ":" << node->getLine()
+                << ": can't generate code for " << node->toText() << std::endl;
     return nullptr;
   }
 
@@ -3346,21 +3351,23 @@ void StrideGenerator::collectInputArgs(
           args.MainIn.argTypes.push_back(
               state.realType());
         } else {
-          LOG_ERROR() << "ERROR: exprs is empty when collecting function input argument"
-                      << std::endl;
+          LOG_ERROR() << input->getRelativeFilename() << ":" << input->getLine()
+                      << ": no code was generated for input "
+                      << ASTQuery::getNodeName(input) << std::endl;
           ++state.compileErrors; // the call can't be built
         }
       }
     } else if (auto prevList = std::dynamic_pointer_cast<ListNode>(input)) {
       if (exprs.empty()) {
-        LOG_ERROR() << "ERROR: exprs is empty when collecting list input arguments"
-                    << std::endl;
+        LOG_ERROR() << input->getRelativeFilename() << ":" << input->getLine()
+                    << ": no code was generated for the input list" << std::endl;
         ++state.compileErrors; // the call can't be built
         return;
       }
       auto *v = dynamic_cast<ListExprAST *>(exprs.back().get());
       if (!v) {
-        LOG_ERROR() << "ERROR: exprs.back() is not a ListExprAST"
+        LOG_ERROR() << input->getRelativeFilename() << ":" << input->getLine()
+                    << ": the input list did not generate a list expression"
                     << std::endl;
         ++state.compileErrors; // the call can't be built
         return;
@@ -3447,30 +3454,28 @@ void StrideGenerator::collectInputArgs(
       if (exprs.size() > 0) {
         args.MainIn.args.emplace_back(std::move(exprs.back()));
         exprs.pop_back();
-        LOG_DEBUG() << "Calling getOutputDataTypes for input: "
-                    << input->toText() << std::endl;
         auto prevTypes = CodeAnalysis::getOutputDataTypes(input, scope, tree);
-        LOG_DEBUG() << "getOutputDataTypes returned " << prevTypes.size()
-                    << " types" << std::endl;
         for (const auto &prevType : prevTypes) {
           auto typeName = ASTQuery::getNodeName(prevType);
-          LOG_DEBUG() << "prevType name is: " << typeName << std::endl;
           if (!typeName.empty() &&
               state.typesMap.find(typeName) != state.typesMap.end() &&
               !state.typesMap[typeName]->isVoidTy()) {
             args.MainIn.argTypes.push_back(state.typesMap[typeName]);
-            LOG_DEBUG() << "added type to argTypes, size is now "
-                        << args.MainIn.argTypes.size() << std::endl;
           } else if (prevType && prevType->getNodeType() == AST::MemberAccess) {
             args.MainIn.argTypes.push_back(state.typesMap[DataTypes::Real]);
           } else {
-            LOG_DEBUG() << "typeName " << typeName << " not found in typesMap!"
+            LOG_DEBUG() << "input " << ASTQuery::getNodeName(input) << " at "
+                        << input->getRelativeFilename() << ":"
+                        << input->getLine() << " has type '" << typeName
+                        << "', which has no LLVM type: passing it as Real"
                         << std::endl;
             args.MainIn.argTypes.push_back(state.typesMap[DataTypes::Real]);
           }
         }
       } else {
-        LOG_ERROR() << "ERROR: No code generated for domain." << std::endl;
+        LOG_ERROR() << input->getRelativeFilename() << ":" << input->getLine()
+                    << ": no code was generated for input "
+                    << ASTQuery::getNodeName(input) << std::endl;
       }
     }
   }
@@ -4431,11 +4436,8 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
       auto *domainTypeTree = state.m_intanceTree.getDomainRootTree(domainName);
       auto *typeTree = domainTypeTree->find(func);
       if (!typeTree) {
-        LOG_DEBUG() << "typeTree is null for function " << func->getName()
-                    << " in domain " << domainName << std::endl;
-      } else {
-        LOG_DEBUG() << "typeTree is NOT null for function " << func->getName()
-                    << std::endl;
+        LOG_DEBUG() << "no type tree for " << func->getName() << " in domain "
+                    << domainName << std::endl;
       }
       FunctionArgs args;
 
@@ -4962,7 +4964,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
               std::vector<llvm::Type *>{}, state.getName());
           newExternCall->callType = CallableType::External;
           generated[domainName].expr.push_back(std::move(newExternCall));
-          LOG_DEBUG() << "Using external function:" << externFunc->name
+          LOG_DEBUG() << "Using external function: " << externFunc->name
                       << std::endl;
         } else {
           auto newCall = std::make_unique<LLVMCommandAST>(
@@ -5274,7 +5276,6 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
               }
             }
             if (funcDecl->getEntityType() == "module") {
-              LOG_DEBUG() << "Module instance:" << std::endl;
               for (const auto &declNode : innerEntities) {
                 if (declNode->getNodeType() == AST::Declaration ||
                     declNode->getNodeType() == AST::ArrayDeclaration) {
@@ -5669,14 +5670,20 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                     }
                   }
                   if (!resolved) {
-                    LOG_INFO() << " ERROR: Can't set callable type" << std::endl;
+                    LOG_ERROR() << "Can't call " << funcDecl->getName()
+                                << ": its type " << typeDecl->getName()
+                                << " is not a module, reaction or loop"
+                                << std::endl;
                   }
                 } else {
-                  LOG_INFO() << " ERROR: Can't set callable type" << std::endl;
+                  LOG_ERROR() << "Can't call " << funcDecl->getName()
+                              << ": its type " << funcDecl->getEntityType()
+                              << " is not declared" << std::endl;
                 }
               }
             } else {
-              LOG_INFO() << " ERROR: Can't set callable type" << std::endl;
+              LOG_ERROR() << "Can't call " << ASTQuery::getNodeName(func)
+                          << ": no declaration found" << std::endl;
             }
           }
           generated[domainName].expr.push_back(std::move(callexpr));
@@ -5723,7 +5730,9 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         generated[domainName].expr.push_back(createExpr(current));
       }
     } else {
-      LOG_ERROR() << "ERROR: Unsupported type" << std::endl;
+      LOG_ERROR() << current->getRelativeFilename() << ":" << current->getLine()
+                  << ": a stream can't contain " << current->toText()
+                  << std::endl;
     }
   };
   for (auto &domainCode : generated) {
@@ -6092,7 +6101,8 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
         }
       }
     } else {
-      LOG_ERROR() << "ERROR: type tree not found" << std::endl;
+      LOG_ERROR() << "No type tree for " << funcDecl->getName()
+                  << ": its internal variables are not generated" << std::endl;
     }
   }
 
@@ -6625,7 +6635,7 @@ void StrideGenerator::generatePlatformFunctionSignature(
           retType = state.typesMap[outputType];
           externOutputType = state.getDataTypeInfo(outputType);
         } else {
-          LOG_ERROR() << " Output Type not mapped: " << outputType << std::endl;
+          LOG_ERROR() << "Output Type not mapped: " << outputType << std::endl;
         }
       }
     } else {

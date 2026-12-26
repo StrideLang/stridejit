@@ -80,6 +80,8 @@ public:
   int getColumn() const { return m_column; }
   const std::string &getRelativeFilename() const { return m_relativeFilename; }
   const std::string &getAbsoluteFilename() const { return m_absoluteFilename; }
+  // "file:line:column" for log messages; "?" when the location is unknown
+  std::string locationText() const;
 
   // Data type to convert the value to, e.g. "Real"
   std::string typecast;

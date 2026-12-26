@@ -132,7 +132,10 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
           }
           state.Builder->CreateStore(val, alloca);
         } else {
-          LOG_ERROR() << "ERROR: type not supported for default" << std::endl;
+          LOG_ERROR() << decl->getRelativeFilename() << ":" << decl->getLine()
+                      << ": default of " << varName << " must be a number, a "
+                      << "switch or a list: " << defaultNode->toText()
+                      << std::endl;
           assert(0 == 1);
         }
       } else if (decl->getNodeType() == AST::ArrayDeclaration) {
@@ -283,7 +286,10 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
           }
 
         } else {
-          LOG_ERROR() << "ERROR: type not supported for default" << std::endl;
+          LOG_ERROR() << decl->getRelativeFilename() << ":" << decl->getLine()
+                      << ": default of " << varName << " must be a number, a "
+                      << "switch or a list: " << defaultNode->toText()
+                      << std::endl;
           assert(0 == 1);
         }
 
@@ -303,7 +309,6 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
 
 llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
 
-  LOG_INFO() << " == FunctionAST codegen : " << Proto->getName() << std::endl;
   // Record the function arguments in the NamedValues map.
   state.NamedValues.clear();
   state.PortEntityMap.clear();
@@ -353,18 +358,31 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
   auto argTypes = P.getUsedArgsTypes();
 
   int i = 0;
+  std::string argNames;
   for (auto &Arg : TheFunction->args()) {
     auto argType = argTypes[i];
     // TODO verify how this interacts with the other NamedValues setting in
     // allocateInternalVariables and other places
-    if (i != 0) {
-      LOG_INFO() << ", ";
-    }
     state.NamedValues[std::string(Arg.getName())] = {&Arg, argType};
     i++;
-    LOG_INFO() << std::string(Arg.getName());
+    if (!argNames.empty()) {
+      argNames += ", ";
+    }
+    argNames += std::string(Arg.getName());
   }
-  LOG_INFO() << std::endl;
+  if (Logger::isDebugEnabled()) {
+    std::string where = !relativeFilename.empty()
+                            ? relativeFilename
+                            : (funcInstance ? funcInstance->getRelativeFilename()
+                                            : std::string());
+    int whereLine =
+        line > 0 ? line : (funcInstance ? funcInstance->getLine() : -1);
+    LOG_DEBUG() << "codegen " << callableTypeName(callType) << " "
+                << (displayName.empty() ? protoName : displayName) << " ("
+                << protoName << ") at "
+                << (where.empty() ? std::string("?") : where) << ":"
+                << whereLine << " args: " << argNames << std::endl;
+  }
 
   llvm::Value *prevFunctionStatePtr = state.currentFunctionStatePtr;
   const StrideCompiler::StateStructInfo *prevFunctionStateInfo =
@@ -422,10 +440,10 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       state.currentFunctionStatePtr = stateArgIt->second.first;
 
       state.currentFunctionStateInfo = state.getStateStructInfo(funcInstance);
-      if (state.currentFunctionStateInfo) {
-        LOG_DEBUG() << "DEBUG: currentFunctionStateInfo is valid!\n";
-      } else {
-        LOG_DEBUG() << "DEBUG: currentFunctionStateInfo is NULL!\n";
+      if (!state.currentFunctionStateInfo) {
+        LOG_DEBUG() << protoName
+                    << " has a __state argument but no state struct layout"
+                    << std::endl;
       }
 
       std::string searchName = P.getName();
@@ -545,7 +563,8 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
                 line > 0 ? line : 1, column > 0 ? column : 1,
                 state.debugEmitter->getOrCreateTypeForLLVMType(elemTy), subprogram);
           }
-          LOG_DEBUG() << "DEBUG: Added " << varName << " to NamedValues!\n";
+          LOG_DEBUG() << protoName << ": state variable " << varName
+                      << " lives in __state" << std::endl;
         }
       }
     }
@@ -1227,8 +1246,9 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
         if (decl->getEntityType() == "signal") {
           auto defaultNode = decl->getPropertyValue("default");
           if (!defaultNode) {
-            LOG_ERROR() << "No default provided for internal variable."
-                        << std::endl;
+            LOG_ERROR() << decl->getRelativeFilename() << ":" << decl->getLine()
+                        << ": signal " << decl->getName() << " of "
+                        << P.getName() << " has no default" << std::endl;
             continue;
           }
           auto typeNode = decl->getPropertyValue("type");
@@ -1676,7 +1696,8 @@ std::vector<PrototypeArg> PrototypeAST::getUsedMemberAccesses() const {
 llvm::Function *PrototypeAST::codegen(StrideCompiler &state) {
   // Make the function type:  double(double,double) etc.
 
-  LOG_INFO() << " == PrototypeAST codegen" << std::endl;
+  LOG_DEBUG() << "codegen prototype " << Name << " ("
+              << callableTypeName(callType) << ")" << std::endl;
   std::vector<llvm::Type *> ProtoArguments;
   if (callType == CallableType::DomainFunction &&
       state.hasConfiguration(StrideConfig::PACK_DOMAIN_FUNCTION_EXTERNAL)) {
@@ -1941,7 +1962,9 @@ void processArgGroup(
     }
 
     if (!value) {
-      LOG_ERROR() << "Can't process argument at index " << i << std::endl;
+      LOG_ERROR() << ArgGroup[i]->locationText() << ": argument " << i
+                  << " of the call to " << std::string(CalleeF->getName())
+                  << " produced no value" << std::endl;
       ++state.compileErrors; // the call can't be built
       return;
     }
@@ -2378,9 +2401,10 @@ CallExprAST::codegen(StrideCompiler &state) {
     return {state.LogErrorV(("Unknown function referenced: " + Callee).c_str()),
             std::nullopt};
   }
-  LOG_INFO() << " == CallExprAST codegen for "
-             << std::string(CalleeF->getName()) << " -> " << instanceName
-             << std::endl;
+  LOG_DEBUG() << "codegen call " << std::string(CalleeF->getName()) << " ("
+              << callableTypeName(callType) << ", instance "
+              << (instanceName.empty() ? std::string("-") : instanceName)
+              << ") at " << locationText() << std::endl;
 
   if (state.debugEmitter && state.debugEmitter->isInitialized() && m_line > 0) {
     state.debugEmitter->emitLocation(*state.Builder, m_line, m_column);
@@ -3207,7 +3231,8 @@ LLVMCommandAST::codegen(StrideCompiler &state) {
   std::string arrayIndexStr = "0";
   std::string substituted =
       substituteTokens(command, inTokens, outTokens, arrayIndexStr);
-  LOG_INFO() << "Substituted LLVM IR text: " << substituted << std::endl;
+  LOG_DEBUG() << "LLVM command '" << command << "' at " << locationText()
+              << " expands to: " << substituted << std::endl;
 
   // Dispatch: llvm:: prefix means a native LLVM IR instruction.
   // Format: "llvm::<mnemonic> [operands...]"
