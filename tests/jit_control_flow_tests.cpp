@@ -1,4 +1,5 @@
 #include "gtest/gtest.h"
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -6,6 +7,7 @@
 
 #include "stride/stridegen/codeanalysis.hpp"
 #include "stride/stridegen/codevalidator.hpp"
+#include "stride/stridejit/stride_status.h"
 #include "stride/stridejit/strideenvironment.hpp"
 #include "stride/stridejit/stridegenerator.hpp"
 #include "stride/utils/astfunctions.h"
@@ -491,6 +493,56 @@ TEST(JITControlFlowTest, LoopOnTerminationFiresTrigger) {
                   .getStateVar<bool>(statePtr.get(), "Ended", std::nullopt,
                                      "RootDomain")
                   .value_or(false));
+}
+
+// A loop whose terminateWhen never turns on stops at its maxIterations,
+// written out or _Loop's default, reports the limit in the domain's status
+// word, and still fires onTermination
+TEST(JITControlFlowTest, LoopStopsAtMaxIterations) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "loop_iteration_limit.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *state = statePtr.get();
+  void *args[] = {state};
+  strenv.invoke("RootDomain_process", args);
+  const std::string dom = "RootDomain";
+  EXPECT_EQ(strenv.getStateVar<int32_t>(state, "Capped", std::nullopt, dom)
+                .value_or(-1),
+            100);
+  EXPECT_EQ(strenv.getStateVar<int32_t>(state, "Defaulted", std::nullopt, dom)
+                .value_or(-1),
+            65536);
+  EXPECT_TRUE(strenv.getStateVar<bool>(state, "Ended", std::nullopt, dom)
+                  .value_or(false));
+  EXPECT_EQ(strenv.getStateVar<int8_t>(state, "RootDomain_status",
+                                       std::nullopt, dom)
+                .value_or(0),
+            STRIDE_STATUS_ITERATION_LIMIT);
+}
+
+// A loop that its terminateWhen ends under the cap reports nothing
+TEST(JITControlFlowTest, LoopEndingBeforeMaxIterationsKeepsStatusClear) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "loop_on_termination.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_process", args);
+  auto status = strenv.getStateVar<int8_t>(statePtr.get(), "RootDomain_status",
+                                           std::nullopt, "RootDomain");
+  ASSERT_TRUE(status.has_value()) << "the loop gives the domain a status word";
+  EXPECT_EQ(*status, STRIDE_STATUS_OK);
 }
 
 // A module stream's source list holds an entity from another domain
@@ -1373,6 +1425,35 @@ TEST(JITControlFlowTest, LoopArrayIteratorsAndDeinterleave) {
                   .value_or(-1),
               (i + 1) * 100);
   }
+}
+
+// A Real sequence's step can be 0, NaN or point away from the limit at run
+// time: the loop runs no trips instead of a count fptosi made up
+TEST(JITControlFlowTest, LoopRealSequenceBadStepRunsNoTrips) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                           "loop_sequence_real_step.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *state = statePtr.get();
+  void *args[] = {state};
+  const std::string dom = "RootDomain";
+  auto tripsFor = [&](double step) {
+    strenv.setStateVar(state, "StepSig", step, std::nullopt, dom);
+    strenv.invoke("RootDomain_process", args);
+    return strenv.getStateVar<int32_t>(state, "Trips", std::nullopt, dom)
+        .value_or(-1);
+  };
+  strenv.invoke("RootDomain_init", args);
+  EXPECT_EQ(tripsFor(0.5), 4);
+  EXPECT_EQ(tripsFor(0.0), 0);
+  EXPECT_EQ(tripsFor(-1.0), 0);
+  EXPECT_EQ(tripsFor(std::nan("")), 0);
+  EXPECT_EQ(tripsFor(0.75), 3);
 }
 
 TEST(JITControlFlowTest, LoopSequencePortSizeAndSignalCapture) {

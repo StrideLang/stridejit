@@ -1,0 +1,37 @@
+# A Real sequence whose step comes in at run time. A step of 0, NaN or one
+# that points away from the limit gives no trips.
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    substitutions: []
+    domainIncludes: []
+    inputs: [
+        signal StepSig { domain: RootDomain default: 0.5 type: Real }
+    ]
+    outputs: [
+        signal Trips { domain: RootDomain default: -1 type: Int }
+    ]
+    domainFunctionCode: ''
+}
+
+loop CountRealSteps {
+    ports: [
+        mainOutputPort OutputPort {
+            entity: Count
+        }
+    ]
+    entities: [
+        signal Count { default: 0 type: Int }
+        # Real because from and limit are
+        sequence Seq {
+            from: 0.0
+            limit: 2.0
+            step: StepSig
+        }
+    ]
+    streams: [
+        Count + 1 >> Count;
+    ]
+}
+
+CountRealSteps() >> Trips;

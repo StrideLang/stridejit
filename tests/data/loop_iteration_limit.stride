@@ -1,0 +1,68 @@
+# A loop whose terminateWhen never turns on stops at its maxIterations. It
+# reports Status::IterationLimit in the domain's status word, and its
+# onTermination still fires. Without maxIterations the loop takes _Loop's
+# default (65536).
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    substitutions: [ ]
+    domainIncludes: []
+    outputs: [
+        signal Capped { domain: RootDomain type: Int }
+        signal Defaulted { domain: RootDomain type: Int }
+        switch Ended { domain: RootDomain }
+    ]
+    domainFunctionCode: ''
+}
+
+# Index only grows, so Done never turns on
+loop Spin {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        signal Output { default: 0 type: Int }
+        signal Index { default: 0 type: Int }
+        switch Done { default: off }
+    ]
+    terminateWhen: Done
+    maxIterations: 100
+    streams: [
+        Index + 1 >> Index;
+        Index >> Output;
+        [Index, 0] >> Less() >> Done;
+    ]
+}
+
+loop SpinDefault {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        signal Output { default: 0 type: Int }
+        signal Index { default: 0 type: Int }
+        switch Done { default: off }
+    ]
+    terminateWhen: Done
+    streams: [
+        Index + 1 >> Index;
+        Index >> Output;
+        [Index, 0] >> Less() >> Done;
+    ]
+}
+
+loop SpinThenSignal {
+    ports: [ mainOutputPort OutputPort { entity: Finished } ]
+    entities: [
+        signal Index { default: 0 type: Int }
+        switch Done { default: off }
+        trigger Finished {}
+    ]
+    terminateWhen: Done
+    onTermination: Finished
+    maxIterations: 5
+    streams: [
+        Index + 1 >> Index;
+        [Index, 0] >> Less() >> Done;
+    ]
+}
+
+Spin() >> Capped;
+SpinDefault() >> Defaulted;
+SpinThenSignal() >> Ended;

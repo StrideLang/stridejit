@@ -2377,6 +2377,14 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
           std::static_pointer_cast<ValueNode>(status)->getSwitchValue()) {
         return true;
       }
+      // A loop that its terminateWhen ends can run into its maxIterations
+      // (STRIDE_STATUS_ITERATION_LIMIT; see FunctionAST::codegen)
+      if (d->getEntityType() == "loop") {
+        auto terminateWhen = d->getPropertyValue("terminateWhen");
+        if (terminateWhen && terminateWhen->getNodeType() != AST::None) {
+          return true;
+        }
+      }
       // A module: look in its streams and blocks
       for (const auto &property : d->getProperties()) {
         if (property && reportsStatus(property->getValue())) {

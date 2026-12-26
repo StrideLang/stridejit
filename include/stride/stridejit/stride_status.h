@@ -39,6 +39,9 @@ typedef uint8_t stride_status_t;
 /* A hardware communication error: an I2C NACK, lost arbitration, framing or
  * CRC error. */
 #define STRIDE_STATUS_IO_ERROR ((stride_status_t)32)
+/* A loop stopped at its maxIterations before its terminateWhen turned on: its
+ * outputs hold what the last iteration computed. */
+#define STRIDE_STATUS_ITERATION_LIMIT ((stride_status_t)64)
 /* Set by a platform runtime for a failure of its own. */
 #define STRIDE_STATUS_PLATFORM ((stride_status_t)128)
 

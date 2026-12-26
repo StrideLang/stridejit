@@ -36,6 +36,7 @@
 #include "stride/parser/memberaccessnode.h"
 #include "stride/parser/valuenode.h"
 #include "stride/stridejit/bufferspec.hpp"
+#include "stride/stridejit/stride_status.h"
 
 #include "stride/utils/astquery.h"
 
@@ -44,6 +45,11 @@
 #include <iostream>
 
 using namespace strd;
+
+// The cap for a loop whose declaration has no maxIterations at all. It matches
+// the default _Loop gives maxIterations in strideroot's CodeGenerators.stride,
+// which normally fills it in.
+static constexpr int32_t kDefaultMaxIterations = 65536;
 
 FunctionAST::FunctionAST(std::unique_ptr<PrototypeAST> Proto,
                          std::unique_ptr<ExprAST> Body_)
@@ -614,6 +620,11 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
   std::vector<LoopSequenceInfo> loopSequences;
   llvm::PHINode *loopIndexPHI = nullptr;
   llvm::Value *loopTripCount = nullptr;
+  // The most iterations a loop may run (maxIterations). Set for a loop that
+  // has nothing else to stop it but its terminateWhen, and for one whose
+  // maxIterations is written out. Running into it ends the loop and reports
+  // STRIDE_STATUS_ITERATION_LIMIT.
+  llvm::Value *loopIterationCap = nullptr;
 
   if (callType == CallableType::DomainFunction) {
     allocateInternalVariables(state, TheFunction);
@@ -1170,6 +1181,21 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
                 seq.limitVal, seq.fromVal, seq.name + ".fdiff");
             llvm::Value *div = state.Builder->CreateFDiv(
                 diff, seq.stepVal, seq.name + ".fdiv");
+            // A step of 0 or NaN, or a limit behind from, divides into
+            // infinity, NaN or a negative count, and a count past Int turns
+            // into poison in fptosi: no trips for the first three, and at
+            // most 2^30 trips (exact in Float32 and Real) for the last
+            llvm::Value *zeroF = llvm::ConstantFP::get(seq.valType, 0.0);
+            llvm::Value *maxF =
+                llvm::ConstantFP::get(seq.valType, 1073741824.0);
+            llvm::Value *validDiv = state.Builder->CreateAnd(
+                state.Builder->CreateFCmpOGT(div, zeroF),
+                state.Builder->CreateFCmpONE(seq.stepVal, zeroF));
+            div = state.Builder->CreateSelect(validDiv, div, zeroF,
+                                              seq.name + ".fdiv_valid");
+            div = state.Builder->CreateSelect(
+                state.Builder->CreateFCmpOLT(div, maxF), div, maxF,
+                seq.name + ".fdiv_clamped");
             llvm::Value *rawTrips =
                 state.Builder->CreateFPToSI(div, i32Ty, seq.name + ".ftrips");
             llvm::Value *remCheck = state.Builder->CreateFCmpOGT(
@@ -1197,7 +1223,39 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       }
     }
 
-    if (!terminateWhenName.empty() || loopTripCount) {
+    // A loop that only its terminateWhen can stop gets a cap, so it ends even
+    // when the switch never turns on. An iterator or a sequence with a limit
+    // already bounds the loop, and a loop with neither runs once. A
+    // maxIterations written out caps any loop.
+    {
+      ASTNode capNode =
+          loopDecl ? loopDecl->getPropertyValue("maxIterations") : nullptr;
+      bool capWritten = false;
+      if (capNode && capNode->getNodeType() != AST::None) {
+        for (const auto &property : loopDecl->getProperties()) {
+          if (property && property->getName() == "maxIterations") {
+            capWritten = !property->getCompilerProperty("defaultFilled");
+            break;
+          }
+        }
+      }
+      if (capWritten || (!loopTripCount && !terminateWhenName.empty())) {
+        if (capNode && capNode->getNodeType() == AST::Int &&
+            std::static_pointer_cast<ValueNode>(capNode)->getIntValue() < 1) {
+          LOG_ERROR() << "maxIterations of loop '" << P.getName()
+                      << "' must be at least 1" << std::endl;
+          ++state.compileErrors;
+        }
+        loopIterationCap = evalLoopPropExpr(capNode, i32Ty);
+        if (!loopIterationCap) {
+          // The schema (_Loop) gives maxIterations its default; a tree whose
+          // defaults were never filled in still gets one
+          loopIterationCap = state.Builder->getInt32(kDefaultMaxIterations);
+        }
+      }
+    }
+
+    if (!terminateWhenName.empty() || loopTripCount || loopIterationCap) {
       LoopAfterBB =
           llvm::BasicBlock::Create(*state.TheContext, "afterloop", TheFunction);
     }
@@ -1219,7 +1277,7 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
     state.Builder->SetInsertPoint(LoopBB);
     { // Define all PHI nodes at the top of LoopBB before any non-PHI instructions
       if (!loopArrayIterators.empty() || !loopSequences.empty() ||
-          loopTripCount) {
+          loopTripCount || loopIterationCap) {
         loopIndexPHI = state.Builder->CreatePHI(i32Ty, 2, "loop.idx");
         loopIndexPHI->addIncoming(state.Builder->getInt32(0), PreheaderBB);
       }
@@ -1562,9 +1620,30 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
           llvm::BasicBlock::Create(*state.TheContext, "afterloop", TheFunction);
     }
 
-    // Insert the conditional branch into the end of LoopEndBB.
-    llvm::BranchInst *backedgeBr =
-        state.Builder->CreateCondBr(EndCond, AfterBB, LoopBB);
+    // Insert the conditional branch into the end of LoopEndBB. With a cap, a
+    // loop that did not end checks the cap before going round again: running
+    // into it leaves through loop.limit, which reports the status. Ending on
+    // the last allowed iteration is a normal end.
+    llvm::BasicBlock *BackedgeBB = LoopEndBB;
+    llvm::BranchInst *backedgeBr = nullptr;
+    if (loopIterationCap && nextLoopIdx) {
+      llvm::BasicBlock *CapCheckBB = llvm::BasicBlock::Create(
+          *state.TheContext, "loop.cap_check", TheFunction, AfterBB);
+      llvm::BasicBlock *LimitBB = llvm::BasicBlock::Create(
+          *state.TheContext, "loop.limit", TheFunction, AfterBB);
+      state.Builder->CreateCondBr(EndCond, AfterBB, CapCheckBB);
+      state.Builder->SetInsertPoint(CapCheckBB);
+      llvm::Value *capReached = state.Builder->CreateICmpSGE(
+          nextLoopIdx, loopIterationCap, "loop.cap_reached");
+      backedgeBr = state.Builder->CreateCondBr(capReached, LimitBB, LoopBB);
+      BackedgeBB = CapCheckBB;
+      state.Builder->SetInsertPoint(LimitBB);
+      state.recordStatus(
+          state.Builder->getInt8(STRIDE_STATUS_ITERATION_LIMIT));
+      state.Builder->CreateBr(AfterBB);
+    } else {
+      backedgeBr = state.Builder->CreateCondBr(EndCond, AfterBB, LoopBB);
+    }
 
     // Attach SIMD loop vectorization metadata when all array iterators are unit-stride
     bool allUnitStride = !loopArrayIterators.empty();
@@ -1589,8 +1668,8 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
 
     // Any new code will be inserted in AfterBB.
     state.Builder->SetInsertPoint(AfterBB);
-    // Every way out of the loop (terminateWhen, the trip count) arrives
-    // here: the onTermination trigger fires
+    // Every way out of the loop (terminateWhen, the trip count, the cap)
+    // arrives here: the onTermination trigger fires
     if (!onTerminationName.empty()) {
       llvm::Value *target = nullptr;
       llvm::Type *targetTy = llvm::Type::getInt1Ty(*state.TheContext);
@@ -1613,16 +1692,16 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       }
     }
     if (loopIndexPHI && nextLoopIdx) {
-      loopIndexPHI->addIncoming(nextLoopIdx, LoopEndBB);
+      loopIndexPHI->addIncoming(nextLoopIdx, BackedgeBB);
     }
     for (const auto &[phiNode, nextVal] : nextSeqVals) {
-      phiNode->addIncoming(nextVal, LoopEndBB);
+      phiNode->addIncoming(nextVal, BackedgeBB);
     }
     for (const auto &oldVal : OldVals) {
       auto phiIt = PHIVariables.find(oldVal.first);
       if (phiIt != PHIVariables.end()) {
         phiIt->second->addIncoming(
-            state.NamedValues[oldVal.first].first, LoopEndBB);
+            state.NamedValues[oldVal.first].first, BackedgeBB);
         if (state.debugEmitter && subprogram) {
           state.debugEmitter->popElementContext();
         }
