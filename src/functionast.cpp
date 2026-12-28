@@ -2056,17 +2056,12 @@ void processArgGroup(
         if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr.get())) {
           auto indeces = varExpr->getIndices();
           if (!indeces.empty() && val->getType()->isPointerTy()) {
-            auto idxList = state.resolveGepIndices(indeces);
-            if (!idxList.empty()) {
-              llvm::Type *gepElemType =
-                  elemType.value_or(state.realType());
-              if (gepElemType->isArrayTy()) {
-                gepElemType = static_cast<llvm::ArrayType *>(gepElemType)
-                                  ->getElementType();
-              }
-              val = state.Builder->CreateGEP(gepElemType, val, idxList);
-              elemType = gepElemType;
-            }
+            llvm::Type *gepElemType = nullptr;
+            val = state.createCheckedElementPtr(
+                elemType.value_or(state.realType()), val, indeces,
+                varExpr->getIndexDataType(), gepElemType, isOutputGroup,
+                varExpr->getName());
+            elemType = gepElemType;
           }
         }
         size_t currentIdx = CallArgs.size();
@@ -2099,7 +2094,6 @@ void processArgGroup(
         auto indeces = varExpr->getIndices();
         if (indeces.size() > 0) {
           // FIXME support ranges
-          auto idxList = state.resolveGepIndices(indeces);
           if (!type.has_value()) {
             LOG_ERROR() << "No type for: " << std::string(value->getName())
                         << std::endl;
@@ -2111,13 +2105,10 @@ void processArgGroup(
             type.value()->print(rso);
             LOG_DEBUG() << rso.str() << "\n";
           }
-          llvm::Type *gepElemType = type.value();
-          if (gepElemType->isArrayTy()) {
-            gepElemType =
-                static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
-          }
-          auto *GEP = state.Builder->CreateGEP(gepElemType, value, idxList);
-          value = GEP;
+          llvm::Type *gepElemType = nullptr;
+          value = state.createCheckedElementPtr(
+              type.value(), value, indeces, varExpr->getIndexDataType(),
+              gepElemType, isOutputGroup, varExpr->getName());
           // The pointer now addresses a single element, so later loads and
           // array grouping must use the element type, not the array type.
           type = gepElemType;
@@ -2680,17 +2671,21 @@ CallExprAST::codegen(StrideCompiler &state) {
                     dynamic_cast<VariableExprAST *>(InArgs[argIdx].get())) {
               auto indeces = varExpr->getIndices();
               if (!indeces.empty()) {
-                auto idxList = state.resolveGepIndices(indeces);
-                llvm::Type *gepElemType = valType;
-                if (gepElemType->isArrayTy()) {
-                  gepElemType = static_cast<llvm::ArrayType *>(gepElemType)
-                                    ->getElementType();
-                  valType = gepElemType;
-                }
-                argVal = state.Builder->CreateGEP(gepElemType, argVal, idxList);
+                llvm::Type *gepElemType =
+                    valType->isArrayTy()
+                        ? static_cast<llvm::ArrayType *>(valType)
+                              ->getElementType()
+                        : valType;
+                argVal = state.createCheckedArrayLoad(
+                    valType, argVal, indeces, varExpr->getName(),
+                    varExpr->getIndexDataType());
+                valType = gepElemType;
+              } else {
+                argVal = state.Builder->CreateLoad(valType, argVal, "varg_val");
               }
+            } else {
+              argVal = state.Builder->CreateLoad(valType, argVal, "varg_val");
             }
-            argVal = state.Builder->CreateLoad(valType, argVal, "varg_val");
           }
 
           llvm::Value *elemPtr = state.Builder->CreateInBoundsGEP(
@@ -2797,17 +2792,12 @@ CallExprAST::codegen(StrideCompiler &state) {
         outVarName = varExpr->getName();
         auto indeces = varExpr->getIndices();
         if (!indeces.empty() && outPtr && outPtr->getType()->isPointerTy()) {
-          auto idxList = state.resolveGepIndices(indeces);
-          if (!idxList.empty()) {
-            llvm::Type *gepElemType =
-                outTy.value_or(state.typesMap[DataTypes::String]);
-            if (gepElemType->isArrayTy()) {
-              gepElemType =
-                  static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
-            }
-            outPtr = state.Builder->CreateGEP(gepElemType, outPtr, idxList);
-            outTy = gepElemType;
-          }
+          llvm::Type *gepElemType = nullptr;
+          outPtr = state.createCheckedElementPtr(
+              outTy.value_or(state.typesMap[DataTypes::String]), outPtr,
+              indeces, varExpr->getIndexDataType(), gepElemType,
+              /*isWrite=*/true, outVarName);
+          outTy = gepElemType;
         }
       }
       if (outPtr && outPtr->getType()->isPointerTy()) {
@@ -3061,7 +3051,8 @@ CallExprAST::codegen(StrideCompiler &state) {
                        ? nullptr
                        : dynamic_cast<VariableExprAST *>(OutArgs[0].get());
     if (outVar && statusReturned) {
-      state.recordStatus(status, outVar->getName());
+      state.recordStatus(status, outVar->getName(),
+                         /* accumulate */ !outVar->getIndices().empty());
     } else {
       state.recordStatus(status);
     }
@@ -3072,15 +3063,26 @@ CallExprAST::codegen(StrideCompiler &state) {
     if (!call->getType()->isVoidTy() && !statusReturned && OutArgs.size() > 0) {
       auto [outVal, outType] = OutArgs[0]->codegen(state);
       llvm::Value *result = call;
+      auto *outVar = dynamic_cast<VariableExprAST *>(OutArgs[0].get());
       if (outType.has_value() && outType.value()) {
-        result = convertScalar(state, result, outType.value());
+        llvm::Type *targetTy = outType.value();
+        if (outVar && !outVar->getIndices().empty() && targetTy->isArrayTy()) {
+          targetTy = targetTy->getArrayElementType();
+        }
+        result = convertScalar(state, result, targetTy);
       }
       if (outVal->getType()->isPointerTy()) {
-        state.Builder->CreateStore(result, outVal);
-      } else if (auto *varExpr =
-                     dynamic_cast<VariableExprAST *>(OutArgs[0].get())) {
+        if (outVar && !outVar->getIndices().empty()) {
+          state.createCheckedArrayStore(outType.value_or(result->getType()),
+                                        outVal, outVar->getIndices(), result,
+                                        outVar->getName(),
+                                        outVar->getIndexDataType());
+        } else {
+          state.Builder->CreateStore(result, outVal);
+        }
+      } else if (outVar) {
         // Loop PHI variables are scalar values in NamedValues, not allocas.
-        state.NamedValues[varExpr->getName()] = {result, result->getType()};
+        state.NamedValues[outVar->getName()] = {result, result->getType()};
       }
     }
   } else {
@@ -3097,7 +3099,8 @@ CallExprAST::codegen(StrideCompiler &state) {
     if (auto *varExpr = dynamic_cast<VariableExprAST *>(outArg.get())) {
       state.commitStringWrite(varExpr->getName(), varExpr->getIndices(),
                               /* freshWrite */ !statusReturned,
-                              /* reportStatus */ !provenSafe);
+                              /* reportStatus */ !provenSafe,
+                              varExpr->getIndexDataType());
     }
   }
 
@@ -3159,17 +3162,15 @@ LLVMCommandAST::codegen(StrideCompiler &state) {
     if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr)) {
       auto indeces = varExpr->getIndices();
       if (!indeces.empty() && val->getType()->isPointerTy()) {
-        auto idxList = state.resolveGepIndices(indeces);
-        if (!idxList.empty()) {
-          llvm::Type *gepElemType =
-              elemType.value_or(state.realType());
-          if (gepElemType->isArrayTy()) {
-            gepElemType =
-                static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
-          }
-          val = state.Builder->CreateGEP(gepElemType, val, idxList);
-          elemType = gepElemType;
-        }
+        llvm::Type *rawTy = elemType.value_or(state.realType());
+        llvm::Type *gepElemType =
+            rawTy->isArrayTy()
+                ? static_cast<llvm::ArrayType *>(rawTy)->getElementType()
+                : rawTy;
+        val = state.createCheckedArrayLoad(rawTy, val, indeces,
+                                           varExpr->getName(),
+                                           varExpr->getIndexDataType());
+        elemType = gepElemType;
       }
     }
     if (val->getType()->isPointerTy()) {

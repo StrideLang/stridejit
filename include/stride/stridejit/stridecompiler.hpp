@@ -296,7 +296,8 @@ public:
   void commitStringWrite(
       const std::string &name,
       const std::vector<std::variant<size_t, std::string>> &indices,
-      bool freshWrite = true, bool reportStatus = true);
+      bool freshWrite = true, bool reportStatus = true,
+      const std::string &indexDataType = "");
   // The maxSize of the String variable name (of each element, for an array),
   // when it has its own buffer.
   std::optional<uint64_t> stringCapacity(const std::string &name);
@@ -371,11 +372,56 @@ public:
 
   llvm::Type *getElementType(llvm::Value *V);
 
+  // Runtime bounds enforcement for dynamic array accesses. On by default;
+  // --no-bounds-check turns it off. When on, out-of-bounds reads yield
+  // zero/off/empty, out-of-bounds writes are skipped (never touching memory),
+  // and STRIDE_STATUS_OUT_OF_RANGE is ORed into the domain's status word.
+  bool boundsCheck{true};
+
+  struct CheckedIndex {
+    llvm::Value *index{nullptr};    // i64 index for GEP, or nullptr if empty
+    llvm::Value *inBounds{nullptr}; // i1 predicate when runtime check needed
+    bool staticallyOutOfBounds{false};
+  };
+
+  /// Resolves indices[0] for an array of arraySize elements (0 if unknown),
+  /// widening signed indices with SExt and unsigned indices with ZExt to i64
+  /// and emitting a single unsigned `icmp ult` bounds check when needed.
+  CheckedIndex resolveCheckedIndex(
+      const std::vector<std::variant<size_t, std::string>> &indices,
+      uint64_t arraySize, const std::string &indexDataType = "");
+
   /// Resolves a variable's array index (constant or named scalar) into an
   /// integer LLVM Value suitable for GEP, converting floating-point indices
   /// to 64-bit signed integers.
   std::vector<llvm::Value *> resolveGepIndices(
-      const std::vector<std::variant<size_t, std::string>> &indices);
+      const std::vector<std::variant<size_t, std::string>> &indices,
+      const std::string &indexDataType = "");
+
+  /// Bounds-checked array element load. Out-of-bounds accesses return zero /
+  /// false / empty string without dereferencing out-of-bounds memory and
+  /// record STRIDE_STATUS_OUT_OF_RANGE.
+  llvm::Value *createCheckedArrayLoad(
+      llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+      const std::vector<std::variant<size_t, std::string>> &indices,
+      const std::string &varName, const std::string &indexDataType = "");
+
+  /// Bounds-checked array element store. Out-of-bounds stores are skipped and
+  /// record STRIDE_STATUS_OUT_OF_RANGE.
+  void createCheckedArrayStore(
+      llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+      const std::vector<std::variant<size_t, std::string>> &indices,
+      llvm::Value *valToStore, const std::string &varName,
+      const std::string &indexDataType = "");
+
+  /// Bounds-checked element pointer for pointer-passed call arguments and
+  /// struct outputs. Out-of-bounds accesses route to a zero-initialized local
+  /// scratch slot and record STRIDE_STATUS_OUT_OF_RANGE.
+  llvm::Value *createCheckedElementPtr(
+      llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+      const std::vector<std::variant<size_t, std::string>> &indices,
+      const std::string &indexDataType, llvm::Type *&outElemType,
+      bool isWrite, const std::string &varName = "");
 
   // Name prefix. Used to name instances and globals
   void pushName(std::string name);

@@ -223,14 +223,9 @@ BinaryExprAST::codegen(StrideCompiler &state) {
         auto indeces = varExpr->getIndices();
         if (indeces.size() > 0) {
           // FIXME support ranges
-          auto idxList = state.resolveGepIndices(indeces);
-          llvm::Type *gepElemType = Type;
-          if (gepElemType->isArrayTy()) {
-            gepElemType = static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
-          }
-          auto *GEP = state.Builder->CreateGEP(gepElemType, Val, idxList);
-          Val = state.createVarLoad(gepElemType, GEP, varExpr->getName(),
-                                    varExpr->getName());
+          Val = state.createCheckedArrayLoad(Type, Val, indeces,
+                                             varExpr->getName(),
+                                             varExpr->getIndexDataType());
         } else {
           Val = state.createVarLoad(Type, Val, varExpr->getName());
         }
@@ -263,39 +258,13 @@ BinaryExprAST::codegen(StrideCompiler &state) {
     }
 
     // Assigning
-    if (Variable->getType()->isPointerTy()) {
-      llvm::Type *Type;
-      if (VariableType.has_value()) {
-        Type = VariableType.value();
-      } else {
-        return {state.LogErrorV(
-                    ("Got pointer without type: " + std::string(Val->getName()))
-                        .c_str()),
-                std::nullopt};
-      }
-      if (auto *varExpr = dynamic_cast<VariableExprAST *>(LHS.get())) {
-        auto indeces = varExpr->getIndices();
-        if (indeces.size() > 0) {
-          // FIXME support ranges
-          auto idxList = state.resolveGepIndices(indeces);
-          if (Type->isArrayTy()) {
-            Type = static_cast<llvm::ArrayType *>(Type)->getElementType();
-          }
-          Variable = state.Builder->CreateGEP(Type, Variable, idxList);
-          //          Variable = state.Builder->CreateLoad(
-          //              Variable->getType()->getNonOpaquePointerElementType(),
-          //              GEP, varExpr->getName());
-          if (Logger::isDebugEnabled()) {
-            std::string s;
-            llvm::raw_string_ostream rso(s);
-            Variable->print(rso);
-            LOG_DEBUG() << rso.str() << "\n";
-          }
-        } /*else {
-  Variable = state.Builder->CreateLoad(
-      Variable->getType()->getNonOpaquePointerElementType(), Val);
-}*/
-      }
+    const bool hasIndexedLhs =
+        Variable->getType()->isPointerTy() && !LHSE->getIndices().empty();
+    if (Variable->getType()->isPointerTy() && !VariableType.has_value()) {
+      return {state.LogErrorV(
+                  ("Got pointer without type: " + std::string(Val->getName()))
+                      .c_str()),
+              std::nullopt};
     }
 
     if (Val->getType()->isPointerTy()) {
@@ -309,8 +278,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
       auto loadInst = state.Builder->CreateLoad(Type, Val);
 
       if (loadInst->getType()->isDoubleTy() && Type->isIntegerTy()) {
-      } else
+      } else if (hasIndexedLhs) {
+        state.createCheckedArrayStore(VariableType.value(), Variable,
+                                      LHSE->getIndices(), loadInst,
+                                      LHSE->getName(),
+                                      LHSE->getIndexDataType());
+      } else {
         state.Builder->CreateStore(loadInst, Variable);
+      }
     } else {
       if (VariableType.has_value()) {
         // Convert to the data type of the destination, e.g. Int to UInt8
@@ -322,7 +297,12 @@ BinaryExprAST::codegen(StrideCompiler &state) {
             Val, storeType, !isUnsignedDataType(state, RHS->dataType),
             !isUnsignedDataType(state, LHSE->dataType));
       }
-      if (state.NamedValues.find(LHSE->getName()) != state.NamedValues.end()) {
+      if (hasIndexedLhs) {
+        state.createCheckedArrayStore(VariableType.value(), Variable,
+                                      LHSE->getIndices(), Val, LHSE->getName(),
+                                      LHSE->getIndexDataType());
+      } else if (state.NamedValues.find(LHSE->getName()) !=
+                 state.NamedValues.end()) {
         if (state.NamedValues[LHSE->getName()]
                 .first->getType()
                 ->isPointerTy()) {
@@ -351,7 +331,8 @@ BinaryExprAST::codegen(StrideCompiler &state) {
       }
       state.commitStringWrite(LHSE->getName(), LHSE->getIndices(),
                               /* freshWrite */ true,
-                              /* reportStatus */ !copy.cannotTruncate());
+                              /* reportStatus */ !copy.cannotTruncate(),
+                              LHSE->getIndexDataType());
     }
 
     if (previousSwitchVal) {
@@ -405,15 +386,14 @@ BinaryExprAST::codegen(StrideCompiler &state) {
         auto indeces = varExpr->getIndices();
         if (indeces.size() > 0) {
           // FIXME support ranges
-          auto idxList = state.resolveGepIndices(indeces);
           llvm::Type *gepElemType = LType.value();
           if (gepElemType->isArrayTy()) {
-            gepElemType = static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
+            gepElemType =
+                static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
           }
-          // TODO explore using CreateInBoundsGEP when possible
-          auto GEP = state.Builder->CreateGEP(gepElemType, L, idxList);
-          L = state.createVarLoad(gepElemType, GEP, varExpr->getName(),
-                                  varExpr->getName());
+          L = state.createCheckedArrayLoad(LType.value(), L, indeces,
+                                           varExpr->getName(),
+                                           varExpr->getIndexDataType());
           LType = gepElemType;
         } else {
           L = state.createVarLoad(LType.value(), L, varExpr->getName());
@@ -431,18 +411,15 @@ BinaryExprAST::codegen(StrideCompiler &state) {
         auto indeces = varExpr->getIndices();
         if (indeces.size() > 0) {
           // FIXME support ranges
-          auto idxList = state.resolveGepIndices(indeces);
           llvm::Type *gepElemType = RType.value();
           if (gepElemType->isArrayTy()) {
-            gepElemType = static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
+            gepElemType =
+                static_cast<llvm::ArrayType *>(gepElemType)->getElementType();
           }
-          auto GEP = state.Builder->CreateGEP(gepElemType, R, idxList);
-          R = state.createVarLoad(gepElemType, GEP, varExpr->getName(),
-                                  varExpr->getName());
+          R = state.createCheckedArrayLoad(RType.value(), R, indeces,
+                                           varExpr->getName(),
+                                           varExpr->getIndexDataType());
           RType = gepElemType;
-          //          Variable = state.Builder->CreateLoad(
-          //              Variable->getType()->getNonOpaquePointerElementType(),
-          //              GEP, varExpr->getName());
         } else {
           R = state.createVarLoad(RType.value(), R, varExpr->getName());
         }

@@ -2126,12 +2126,21 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
     auto arrayNode = std::static_pointer_cast<ArrayNode>(node);
 
     std::vector<std::variant<size_t, std::string>> indeces;
+    std::string indexDataType;
     for (const auto &idx : arrayNode->index()->getChildren()) {
       if (idx->getNodeType() == AST::Entity) {
         indeces.push_back(std::static_pointer_cast<EntityNode>(idx)->getName());
+        if (indexDataType.empty()) {
+          auto idxDecl = idx->getCompilerProperty("declaration");
+          if (idxDecl && (idxDecl->getNodeType() == AST::Declaration ||
+                          idxDecl->getNodeType() == AST::ArrayDeclaration)) {
+            indexDataType = StrideCompiler::getDataTypeName(
+                std::static_pointer_cast<DeclarationNode>(idxDecl));
+          }
+        }
       } else if (idx->getNodeType() == AST::Int) {
-        indeces.push_back(
-            (size_t)std::static_pointer_cast<ValueNode>(idx)->getIntValue());
+        indeces.push_back(static_cast<size_t>(
+            std::static_pointer_cast<ValueNode>(idx)->getIntValue()));
       } else {
         LOG_ERROR() << idx->getRelativeFilename() << ":" << idx->getLine()
                     << ": the index of " << arrayNode->getName()
@@ -2139,7 +2148,8 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
                     << std::endl;
       }
     }
-    V = std::make_unique<VariableExprAST>(arrayNode->getName(), indeces);
+    V = std::make_unique<VariableExprAST>(arrayNode->getName(), indeces,
+                                          indexDataType);
     setTypeCastMetadata(node, V.get());
   } else if (node->getNodeType() == AST::Real) {
     auto literal = std::static_pointer_cast<ValueNode>(node);
@@ -2364,7 +2374,8 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
   }
 
   // Whether any stream calls a module that reports a status (status: on),
-  // directly or through the streams of the modules it calls
+  // directly or through the streams of the modules it calls, or performs a
+  // runtime-checked array access when bounds checking is enabled.
   const bool treeHasStatusCalls = [&]() {
     std::set<ASTNode> visited;
     std::function<bool(const ASTNode &)> reportsStatus;
@@ -2385,7 +2396,8 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
           return true;
         }
       }
-      // A module: look in its streams and blocks
+      // A module, loop, reaction, or state: inspect its properties (skipping
+      // ArrayDeclaration's size specifier child).
       for (const auto &property : d->getProperties()) {
         if (property && reportsStatus(property->getValue())) {
           return true;
@@ -2397,22 +2409,69 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
       if (!node) {
         return false;
       }
-      if (node->getNodeType() == AST::Stream) {
-        StreamNodeIterator it(std::static_pointer_cast<StreamNode>(node));
-        while (auto n = it.next()) {
-          if (n->getNodeType() != AST::Function) {
-            continue;
-          }
-          for (const auto &d : ASTQuery::findAllDeclarationsForNode(
-                   std::static_pointer_cast<FunctionNode>(n), scope, tree)) {
-            if (declReportsStatus(d)) {
+      if (node->getNodeType() == AST::Array) {
+        auto arr = std::static_pointer_cast<ArrayNode>(node);
+        if (state.boundsCheck && arr->index()) {
+          for (const auto &idx : arr->index()->getChildren()) {
+            if (!idx) {
+              continue;
+            }
+            if (idx->getNodeType() != AST::Int) {
               return true;
             }
+            const int64_t k =
+                std::static_pointer_cast<ValueNode>(idx)->getIntValue();
+            if (k < 0) {
+              return true;
+            }
+            auto targetDecl =
+                ASTQuery::findDeclarationForNode(arr, scope, tree);
+            if (targetDecl &&
+                targetDecl->getNodeType() == AST::ArrayDeclaration) {
+              std::vector<LangError> szErrs;
+              int sz = ASTQuery::getEntityDeclaredSize(targetDecl, scope, tree,
+                                                       &szErrs);
+              if (szErrs.empty() && sz >= 0 && k >= sz) {
+                return true;
+              }
+            }
+          }
+        }
+        return arr->index() && reportsStatus(arr->index());
+      }
+      if (node->getNodeType() == AST::Function) {
+        auto fn = std::static_pointer_cast<FunctionNode>(node);
+        for (const auto &prop : fn->getProperties()) {
+          if (prop && reportsStatus(prop->getValue())) {
+            return true;
+          }
+        }
+        for (const auto &d :
+             ASTQuery::findAllDeclarationsForNode(fn, scope, tree)) {
+          if (declReportsStatus(d)) {
+            return true;
           }
         }
         return false;
       }
-      if (node->getNodeType() == AST::List) {
+      if (node->getNodeType() == AST::Stream) {
+        auto stream = std::static_pointer_cast<StreamNode>(node);
+        return reportsStatus(stream->getLeft()) ||
+               reportsStatus(stream->getRight());
+      }
+      if (node->getNodeType() == AST::Declaration ||
+          node->getNodeType() == AST::ArrayDeclaration) {
+        auto decl = std::static_pointer_cast<DeclarationNode>(node);
+        const std::string et = decl->getEntityType();
+        if (et == "state" || et == "stateMachine" || et == "transition" ||
+            et == "reaction" || et == "loop" ||
+            et == "_domainDefinition" || et == "gameDefinition") {
+          return declReportsStatus(decl);
+        }
+        return false;
+      }
+      if (node->getNodeType() == AST::List ||
+          node->getNodeType() == AST::Expression) {
         for (const auto &child : node->getChildren()) {
           if (reportsStatus(child)) {
             return true;
@@ -4043,8 +4102,9 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
             std::unique_ptr<ExprAST> outVal;
             if (auto *outVar = dynamic_cast<VariableExprAST *>(
                     backCall->OutArgs[0].get())) {
-              outVal = std::make_unique<VariableExprAST>(outVar->getName(),
-                                                         outVar->getIndices());
+              outVal = std::make_unique<VariableExprAST>(
+                  outVar->getName(), outVar->getIndices(),
+                  outVar->getIndexDataType());
             }
             if (outVal) {
               inArgs.push_back(std::move(outVal));
@@ -5329,8 +5389,8 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                 return std::make_unique<StringExprAST>(s->getValue());
               }
               if (auto *v = dynamic_cast<const VariableExprAST *>(e)) {
-                return std::make_unique<VariableExprAST>(v->getName(),
-                                                         v->getIndices());
+                return std::make_unique<VariableExprAST>(
+                    v->getName(), v->getIndices(), v->getIndexDataType());
               }
               if (auto *m = dynamic_cast<const MemberAccessAST *>(e)) {
                 return std::make_unique<MemberAccessAST>(m->getName(),

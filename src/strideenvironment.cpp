@@ -1151,89 +1151,133 @@ std::string impureCall(const ASTNode &node, ASTNode root,
 }
 
 // Folds reads of the named constants with a known index, everywhere in node:
-// Table[4] becomes the value, and Empty[Table[4]] becomes Empty[value]
+// Table[4] becomes the value, and Empty[Table[4]] becomes Empty[value].
+// When validateBounds is true, sets outOfBoundsFound and logs an error if a
+// folded constant index exceeds the target array's declared size.
 void foldConstantReads(const ASTNode &node, ASTNode root,
-                       const std::set<std::string> &names) {
+                       const std::set<std::string> &names, bool validateBounds,
+                       bool &outOfBoundsFound, bool isWriteTarget = false) {
   if (!node) {
     return;
   }
-  auto fold = [&](const ASTNode &value) -> ASTNode {
+  auto fold = [&](const ASTNode &value, bool writeTarget) -> ASTNode {
     if (!value || value->getNodeType() != AST::Array) {
       return nullptr;
     }
-    foldConstantReads(value, root, names); // The index first
-    if (names.count(ASTQuery::getNodeName(value))) {
+    foldConstantReads(value, root, names, validateBounds, outOfBoundsFound,
+                      false); // The index first (indices are always read)
+    if (!writeTarget && names.count(ASTQuery::getNodeName(value))) {
       return ASTFunctions::resolveConstant(value, {}, root);
     }
-    // An index folded to a negative number reads nothing, as the resolver
-    // reads a written negative index: off for a switch, 0 otherwise.
-    // Neighbour tables hold -1 off the board, so Empty[Squares_SW[4]] at
-    // the board's edge is off.
     auto index = std::static_pointer_cast<ArrayNode>(value)->index();
     if (index && index->getChildren().size() == 1 &&
-        index->getChildren()[0]->getNodeType() == AST::Int &&
-        std::static_pointer_cast<ValueNode>(index->getChildren()[0])
-                ->getIntValue() < 0) {
+        index->getChildren()[0]->getNodeType() == AST::Int) {
+      const int64_t idxVal =
+          std::static_pointer_cast<ValueNode>(index->getChildren()[0])
+              ->getIntValue();
       auto decl = ASTQuery::findDeclarationForNode(value, {}, root);
-      const bool isSwitch =
-          !decl || decl->getEntityType() == "switch" ||
-          CodeAnalysis::getDataTypeForDeclaration(decl, {}, root) ==
-              DataTypes::Switch;
-      if (isSwitch) {
-        return std::make_shared<ValueNode>(false, value->getFilename().c_str(),
-                                           value->getLine());
+      if (idxVal < 0) {
+        if (writeTarget) {
+          if (validateBounds) {
+            LOG_ERROR() << value->getFilename() << ":" << value->getLine()
+                        << ": Array index " << idxVal
+                        << " out of range for write to '"
+                        << ASTQuery::getNodeName(value) << "'" << std::endl;
+            outOfBoundsFound = true;
+          }
+          return nullptr;
+        }
+        // An index folded to a negative number reads nothing, as the resolver
+        // reads a written negative index: off for a switch, 0 otherwise.
+        // Neighbour tables hold -1 off the board, so Empty[Squares_SW[4]] at
+        // the board's edge is off.
+        const std::string dt =
+            decl ? CodeAnalysis::getDataTypeForDeclaration(decl, {}, root)
+                 : std::string();
+        if (!decl || decl->getEntityType() == "switch" ||
+            dt == DataTypes::Switch) {
+          return std::make_shared<ValueNode>(
+              false, value->getFilename().c_str(), value->getLine());
+        }
+        if (decl->getEntityType() == "string" || dt == DataTypes::String) {
+          return std::make_shared<ValueNode>(
+              std::string(""), value->getFilename().c_str(), value->getLine());
+        }
+        return std::make_shared<ValueNode>(
+            static_cast<int64_t>(0), value->getFilename().c_str(),
+            value->getLine());
       }
-      return std::make_shared<ValueNode>(
-          static_cast<int64_t>(0), value->getFilename().c_str(),
-          value->getLine());
+      if (validateBounds && decl &&
+          decl->getNodeType() == AST::ArrayDeclaration) {
+        std::vector<LangError> szErrors;
+        int sz = ASTQuery::getEntityDeclaredSize(decl, {}, root, &szErrors);
+        if (szErrors.empty() && sz >= 0 && idxVal >= sz) {
+          LOG_ERROR() << value->getFilename() << ":" << value->getLine()
+                      << ": Array index " << idxVal << " out of range for '"
+                      << ASTQuery::getNodeName(value) << "' (size " << sz << ")"
+                      << std::endl;
+          outOfBoundsFound = true;
+        }
+      }
     }
     return nullptr;
   };
   switch (node->getNodeType()) {
   case AST::Stream: {
     auto stream = std::static_pointer_cast<StreamNode>(node);
-    if (auto value = fold(stream->getLeft())) {
+    if (auto value = fold(stream->getLeft(), isWriteTarget)) {
       stream->setLeft(value);
     }
-    foldConstantReads(stream->getLeft(), root, names);
-    foldConstantReads(stream->getRight(), root, names);
+    foldConstantReads(stream->getLeft(), root, names, validateBounds,
+                      outOfBoundsFound, isWriteTarget);
+    if (stream->getRight() &&
+        stream->getRight()->getNodeType() == AST::Array) {
+      fold(stream->getRight(), true);
+    } else {
+      foldConstantReads(stream->getRight(), root, names, validateBounds,
+                        outOfBoundsFound, true);
+    }
     return;
   }
   case AST::Function:
     for (const auto &property :
          std::static_pointer_cast<FunctionNode>(node)->getProperties()) {
-      if (auto value = fold(property->getValue())) {
+      if (auto value = fold(property->getValue(), false)) {
         property->replaceValue(value);
       }
-      foldConstantReads(property->getValue(), root, names);
+      foldConstantReads(property->getValue(), root, names, validateBounds,
+                        outOfBoundsFound, false);
     }
     return;
   case AST::Declaration:
   case AST::ArrayDeclaration:
     for (const auto &property :
          std::static_pointer_cast<DeclarationNode>(node)->getProperties()) {
-      foldConstantReads(property->getValue(), root, names);
+      foldConstantReads(property->getValue(), root, names, validateBounds,
+                        outOfBoundsFound, false);
     }
     return;
   case AST::List: {
     auto list = std::static_pointer_cast<ListNode>(node);
     const std::vector<ASTNode> members = list->getChildren();
     for (const auto &member : members) {
-      if (auto value = fold(member)) {
+      if (auto value = fold(member, isWriteTarget)) {
         list->replaceMember(value, member);
       } else {
-        foldConstantReads(member, root, names);
+        foldConstantReads(member, root, names, validateBounds, outOfBoundsFound,
+                          isWriteTarget);
       }
     }
     return;
   }
   case AST::Array:
     foldConstantReads(std::static_pointer_cast<ArrayNode>(node)->index(), root,
-                      names);
+                      names, validateBounds, outOfBoundsFound, false);
     return;
   default:
     for (const auto &child : node->getChildren()) {
-      foldConstantReads(child, root, names);
+      foldConstantReads(child, root, names, validateBounds, outOfBoundsFound,
+                        false);
     }
   }
 }
@@ -1794,10 +1838,14 @@ bool StrideEnvironment::evaluateConstantFills(ASTNode root) {
     removeEverywhere(root, fill.stream);
     evaluated.insert(name);
   }
+  bool foldedOutOfBounds = false;
   if (!evaluated.empty()) {
-    foldConstantReads(root, root, evaluated);
+    foldConstantReads(root, root, evaluated, m_validate, foldedOutOfBounds);
   }
-  return finish();
+  if (!finish()) {
+    return false;
+  }
+  return !foldedOutOfBounds;
 }
 
 void StrideEnvironment::optimizeModule() {
@@ -3464,7 +3512,8 @@ std::string StrideEnvironment::getJitObjectTag() const {
   std::string triple = m_targetTriple.empty()
                            ? llvm::sys::getDefaultTargetTriple()
                            : m_targetTriple;
-  std::string tag = "jit_obj_" + triple + "_" + (m_optimizeCode ? "O2" : "O0");
+  std::string tag = "jit_obj_" + triple + "_" + (m_optimizeCode ? "O2" : "O0") +
+                    (mStrideEnv.boundsCheck ? "_bounds" : "_nobounds");
   if (!m_systemOverride.empty()) {
     tag += "_sys_" + m_systemOverride;
   }

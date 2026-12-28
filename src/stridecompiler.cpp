@@ -6,6 +6,7 @@
 #include "stride/parser/entitynode.h"
 #include "stride/parser/memberaccessnode.h"
 #include "stride/stridejit/bufferspec.hpp"
+#include "stride/stridejit/stride_status.h"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/astfunctions.h"
 #include "stride/utils/astquery.h"
@@ -379,45 +380,275 @@ StrideCompiler::CreateEntryBlockAlloca(llvm::Function *TheFunction,
   return Alloca;
 }
 
-std::vector<llvm::Value *> StrideCompiler::resolveGepIndices(
-    const std::vector<std::variant<size_t, std::string>> &indices) {
-  std::vector<llvm::Value *> idxList;
+StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
+    const std::vector<std::variant<size_t, std::string>> &indices,
+    uint64_t arraySize, const std::string &indexDataType) {
+  CheckedIndex result;
   if (indices.empty()) {
-    return idxList;
+    return result;
   }
   const auto &idx = indices[0];
   if (const size_t *intIdx = std::get_if<size_t>(&idx)) {
-    idxList.push_back(
-        llvm::ConstantInt::get(*TheContext, llvm::APInt(64, *intIdx)));
-  } else if (const std::string *strIdx = std::get_if<std::string>(&idx)) {
+    const int64_t signedConst = static_cast<int64_t>(*intIdx);
+    if (signedConst < 0 || (arraySize > 0 && *intIdx >= arraySize)) {
+      result.staticallyOutOfBounds = true;
+    }
+    result.index =
+        llvm::ConstantInt::get(*TheContext, llvm::APInt(64, *intIdx));
+    return result;
+  }
+
+  if (const std::string *strIdx = std::get_if<std::string>(&idx)) {
+    llvm::Value *indexVal = nullptr;
     auto it = NamedValues.find(*strIdx);
     if (it != NamedValues.end()) {
-      llvm::Value *indexVal = it->second.first;
+      indexVal = it->second.first;
       if (indexVal->getType()->isPointerTy()) {
-        indexVal = Builder->CreateLoad(it->second.second.value(), indexVal,
-                                       *strIdx);
+        indexVal = createVarLoad(it->second.second.value(), indexVal, *strIdx,
+                                 *strIdx);
       }
-      if (indexVal->getType()->isFloatingPointTy()) {
-        indexVal = Builder->CreateFPToSI(indexVal, Builder->getInt64Ty(),
-                                         *strIdx + "_idx");
-      }
-      idxList.push_back(indexVal);
     } else if (auto *global = TheModule
                                   ? TheModule->getGlobalVariable(*strIdx, true)
                                   : nullptr) {
       // A constant, e.g. one filled while compiling, is a module global
-      llvm::Value *indexVal =
-          Builder->CreateLoad(global->getValueType(), global, *strIdx);
-      if (indexVal->getType()->isFloatingPointTy()) {
-        indexVal = Builder->CreateFPToSI(indexVal, Builder->getInt64Ty(),
-                                         *strIdx + "_idx");
-      }
-      idxList.push_back(indexVal);
+      indexVal = Builder->CreateLoad(global->getValueType(), global, *strIdx);
     } else {
       assert(0 == 1);
+      return result;
+    }
+
+    if (indexVal->getType()->isFloatingPointTy()) {
+      indexVal = Builder->CreateFPToSI(indexVal, Builder->getInt64Ty(),
+                                       *strIdx + "_idx");
+    } else if (indexVal->getType()->isIntegerTy()) {
+      std::string effectiveType = indexDataType;
+      if (effectiveType.empty() && m_tree) {
+        if (auto decl = ASTQuery::findDeclarationByName(*strIdx, {}, m_tree)) {
+          effectiveType = getDataTypeName(decl);
+        }
+      }
+      const DataTypes::Info dtInfo = getDataTypeInfo(effectiveType);
+      const bool isUnsigned =
+          (dtInfo.isInteger() && !dtInfo.isSigned) ||
+          indexVal->getType()->isIntegerTy(1);
+      if (isUnsigned) {
+        indexVal = Builder->CreateZExtOrTrunc(indexVal, Builder->getInt64Ty(),
+                                              *strIdx + "_idx");
+      } else {
+        indexVal = Builder->CreateSExtOrTrunc(indexVal, Builder->getInt64Ty(),
+                                              *strIdx + "_idx");
+      }
+    }
+    result.index = indexVal;
+    if (boundsCheck && arraySize > 0 && indexVal &&
+        indexVal->getType()->isIntegerTy()) {
+      result.inBounds = Builder->CreateICmpULT(
+          indexVal, Builder->getInt64(arraySize), "idx_in_bounds");
     }
   }
+  return result;
+}
+
+std::vector<llvm::Value *> StrideCompiler::resolveGepIndices(
+    const std::vector<std::variant<size_t, std::string>> &indices,
+    const std::string &indexDataType) {
+  std::vector<llvm::Value *> idxList;
+  auto checked = resolveCheckedIndex(indices, 0, indexDataType);
+  if (checked.index) {
+    idxList.push_back(checked.index);
+  }
   return idxList;
+}
+
+llvm::Value *StrideCompiler::createCheckedArrayLoad(
+    llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+    const std::vector<std::variant<size_t, std::string>> &indices,
+    const std::string &varName, const std::string &indexDataType) {
+  llvm::Type *elemType =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getElementType()
+          : arrayOrElemType;
+  const uint64_t arraySize =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
+          : 0;
+  CheckedIndex checked =
+      resolveCheckedIndex(indices, arraySize, indexDataType);
+  if (!checked.index) {
+    return createVarLoad(elemType, basePtr, varName, varName);
+  }
+  if (checked.staticallyOutOfBounds) {
+    if (boundsCheck) {
+      recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE));
+    }
+    return llvm::Constant::getNullValue(elemType);
+  }
+  if (!checked.inBounds) {
+    llvm::Value *elemPtr =
+        Builder->CreateGEP(elemType, basePtr, checked.index);
+    return createVarLoad(elemType, elemPtr, varName, varName);
+  }
+
+  llvm::Function *fn = Builder->GetInsertBlock()->getParent();
+  llvm::BasicBlock *okBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_ok", fn);
+  llvm::BasicBlock *oobBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_oob", fn);
+  llvm::BasicBlock *mergeBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_merge", fn);
+
+  Builder->CreateCondBr(checked.inBounds, okBB, oobBB);
+
+  Builder->SetInsertPoint(okBB);
+  llvm::Value *elemPtr =
+      Builder->CreateInBoundsGEP(elemType, basePtr, checked.index);
+  llvm::Value *loaded = createVarLoad(elemType, elemPtr, varName, varName);
+  llvm::BasicBlock *okEndBB = Builder->GetInsertBlock();
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(oobBB);
+  recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE));
+  llvm::BasicBlock *oobEndBB = Builder->GetInsertBlock();
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(mergeBB);
+  llvm::PHINode *phi = Builder->CreatePHI(elemType, 2, varName + "_elem");
+  phi->addIncoming(loaded, okEndBB);
+  phi->addIncoming(llvm::Constant::getNullValue(elemType), oobEndBB);
+  return phi;
+}
+
+void StrideCompiler::createCheckedArrayStore(
+    llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+    const std::vector<std::variant<size_t, std::string>> &indices,
+    llvm::Value *valToStore, const std::string &varName,
+    const std::string &indexDataType) {
+  llvm::Type *elemType =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getElementType()
+          : arrayOrElemType;
+  const uint64_t arraySize =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
+          : 0;
+  CheckedIndex checked =
+      resolveCheckedIndex(indices, arraySize, indexDataType);
+  if (!checked.index) {
+    createVarStore(valToStore, basePtr, varName);
+    return;
+  }
+  if (checked.staticallyOutOfBounds) {
+    if (boundsCheck) {
+      recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE), varName);
+    }
+    return;
+  }
+  if (!checked.inBounds) {
+    llvm::Value *elemPtr =
+        Builder->CreateGEP(elemType, basePtr, checked.index);
+    createVarStore(valToStore, elemPtr, varName);
+    return;
+  }
+
+  llvm::Function *fn = Builder->GetInsertBlock()->getParent();
+  llvm::BasicBlock *okBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_store_ok", fn);
+  llvm::BasicBlock *oobBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_store_oob", fn);
+  llvm::BasicBlock *mergeBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_store_done", fn);
+
+  Builder->CreateCondBr(checked.inBounds, okBB, oobBB);
+
+  Builder->SetInsertPoint(okBB);
+  llvm::Value *elemPtr =
+      Builder->CreateInBoundsGEP(elemType, basePtr, checked.index);
+  createVarStore(valToStore, elemPtr, varName);
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(oobBB);
+  recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE), varName);
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(mergeBB);
+}
+
+llvm::Value *StrideCompiler::createCheckedElementPtr(
+    llvm::Type *arrayOrElemType, llvm::Value *basePtr,
+    const std::vector<std::variant<size_t, std::string>> &indices,
+    const std::string &indexDataType, llvm::Type *&outElemType, bool isWrite,
+    const std::string &varName) {
+  llvm::Type *elemType =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getElementType()
+          : arrayOrElemType;
+  outElemType = elemType;
+  const uint64_t arraySize =
+      arrayOrElemType->isArrayTy()
+          ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
+          : 0;
+  CheckedIndex checked =
+      resolveCheckedIndex(indices, arraySize, indexDataType);
+  if (!checked.index) {
+    return basePtr;
+  }
+  if (checked.staticallyOutOfBounds) {
+    llvm::Function *fn = Builder->GetInsertBlock()->getParent();
+    llvm::AllocaInst *scratchSlot =
+        CreateEntryBlockAlloca(fn, varName + "_oob_scratch", elemType);
+    Builder->CreateStore(llvm::Constant::getNullValue(elemType), scratchSlot);
+    if (boundsCheck) {
+      if (isWrite && !varName.empty()) {
+        recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE), varName);
+      } else {
+        recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE));
+      }
+    }
+    return scratchSlot;
+  }
+  if (!checked.inBounds) {
+    return Builder->CreateGEP(elemType, basePtr, checked.index);
+  }
+
+  llvm::Function *fn = Builder->GetInsertBlock()->getParent();
+  llvm::AllocaInst *scratchSlot =
+      CreateEntryBlockAlloca(fn, varName + "_oob_scratch", elemType);
+  llvm::BasicBlock *okBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_ptr_ok", fn);
+  llvm::BasicBlock *oobBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_ptr_oob", fn);
+  llvm::BasicBlock *mergeBB =
+      llvm::BasicBlock::Create(*TheContext, "bounds_ptr_merge", fn);
+
+  Builder->CreateCondBr(checked.inBounds, okBB, oobBB);
+
+  Builder->SetInsertPoint(okBB);
+  if (isWrite && !varName.empty()) {
+    // Clear any stale per-variable write status on the in-bounds path so
+    // subsequent accumulating status writes reflect only this access.
+    recordStatus(Builder->getInt8(STRIDE_STATUS_OK), varName, false);
+  }
+  llvm::Value *okPtr =
+      Builder->CreateInBoundsGEP(elemType, basePtr, checked.index);
+  llvm::BasicBlock *okEndBB = Builder->GetInsertBlock();
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(oobBB);
+  Builder->CreateStore(llvm::Constant::getNullValue(elemType), scratchSlot);
+  if (isWrite && !varName.empty()) {
+    recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE), varName);
+  } else {
+    recordStatus(Builder->getInt8(STRIDE_STATUS_OUT_OF_RANGE));
+  }
+  llvm::BasicBlock *oobEndBB = Builder->GetInsertBlock();
+  Builder->CreateBr(mergeBB);
+
+  Builder->SetInsertPoint(mergeBB);
+  llvm::PHINode *phi = Builder->CreatePHI(
+      llvm::PointerType::get(*TheContext, 0), 2, varName + "_elem_ptr");
+  phi->addIncoming(okPtr, okEndBB);
+  phi->addIncoming(scratchSlot, oobEndBB);
+  return phi;
 }
 
 llvm::AllocaInst *
@@ -826,7 +1057,7 @@ StrideCompiler::stringCharsType(std::shared_ptr<DeclarationNode> decl,
 void StrideCompiler::commitStringWrite(
     const std::string &name,
     const std::vector<std::variant<size_t, std::string>> &indices,
-    bool freshWrite, bool reportStatus) {
+    bool freshWrite, bool reportStatus, const std::string &indexDataType) {
   // The variable and its companion, as locals (state fields) or globals
   std::pair<llvm::Value *, std::optional<llvm::Type *>> var{nullptr, {}};
   std::pair<llvm::Value *, std::optional<llvm::Type *>> chars{nullptr, {}};
@@ -852,64 +1083,82 @@ void StrideCompiler::commitStringWrite(
 
   llvm::Type *i32Ty = llvm::Type::getInt32Ty(*TheContext);
   llvm::Value *zero = Builder->getInt32(0);
-  llvm::Value *slot = var.first;
-  llvm::Value *buffer = nullptr;
-  uint64_t capacity = 0;
+
+  auto emitStoreCall = [&](llvm::Value *slot, llvm::Value *buffer,
+                           uint64_t capacity) {
+    llvm::Function *store = TheModule->getFunction("__stride_rt_string_store");
+    if (!store) {
+      llvm::Type *ptrTy = llvm::PointerType::get(*TheContext, 0);
+      store = llvm::Function::Create(
+          llvm::FunctionType::get(llvm::Type::getInt8Ty(*TheContext),
+                                  {ptrTy, ptrTy, i32Ty}, false),
+          llvm::Function::ExternalLinkage, "__stride_rt_string_store",
+          *TheModule);
+    }
+    llvm::Value *status = Builder->CreateCall(
+        store,
+        {slot, buffer, Builder->getInt32(static_cast<uint32_t>(capacity))},
+        "store_status");
+    if (reportStatus) {
+      recordStatus(status, name, /* accumulate */ !freshWrite);
+    }
+  };
+
   if (indices.empty()) {
     if (!isStringType(varType) || !charsType->isArrayTy()) {
       return; // a whole array written at once is not a string write
     }
-    capacity = charsType->getArrayNumElements();
-    buffer = Builder->CreateInBoundsGEP(charsType, chars.first, {zero, zero},
-                                        name + "_chars");
-  } else {
-    if (!varType->isArrayTy() || !charsType->isArrayTy() ||
-        !charsType->getArrayElementType()->isArrayTy()) {
-      return;
-    }
-    llvm::Value *index = nullptr;
-    if (const size_t *intIndex = std::get_if<size_t>(&indices[0])) {
-      index = Builder->getInt64(*intIndex);
-    } else if (const std::string *indexName =
-                   std::get_if<std::string>(&indices[0])) {
-      auto it = NamedValues.find(*indexName);
-      if (it == NamedValues.end()) {
-        return;
-      }
-      index = it->second.first;
-      if (index->getType()->isPointerTy() && it->second.second) {
-        index = Builder->CreateLoad(*it->second.second, index, *indexName);
-      }
-    }
-    if (!index || !index->getType()->isIntegerTy()) {
-      return;
-    }
-    llvm::Type *elemType = varType->getArrayElementType();
-    slot = Builder->CreateGEP(elemType, var.first, index, name + "_slot");
-    llvm::Type *elemChars = charsType->getArrayElementType();
-    capacity = elemChars->getArrayNumElements();
-    buffer = Builder->CreateInBoundsGEP(charsType, chars.first,
-                                        {Builder->getInt64(0), index,
-                                         Builder->getInt64(0)},
-                                        name + "_chars");
+    uint64_t capacity = charsType->getArrayNumElements();
+    llvm::Value *buffer = Builder->CreateInBoundsGEP(
+        charsType, chars.first, {zero, zero}, name + "_chars");
+    emitStoreCall(var.first, buffer, capacity);
+    return;
   }
 
-  llvm::Function *store = TheModule->getFunction("__stride_rt_string_store");
-  if (!store) {
-    llvm::Type *ptrTy = llvm::PointerType::get(*TheContext, 0);
-    store = llvm::Function::Create(
-        llvm::FunctionType::get(llvm::Type::getInt8Ty(*TheContext),
-                                {ptrTy, ptrTy, i32Ty}, false),
-        llvm::Function::ExternalLinkage, "__stride_rt_string_store",
-        *TheModule);
+  if (!varType->isArrayTy() || !charsType->isArrayTy() ||
+      !charsType->getArrayElementType()->isArrayTy()) {
+    return;
   }
-  llvm::Value *status = Builder->CreateCall(
-      store,
-      {slot, buffer, Builder->getInt32(static_cast<uint32_t>(capacity))},
-      "store_status");
-  if (reportStatus) {
-    recordStatus(status, name, /* accumulate */ !freshWrite);
+  const uint64_t arraySize = varType->getArrayNumElements();
+  CheckedIndex checked =
+      resolveCheckedIndex(indices, arraySize, indexDataType);
+  if (!checked.index || !checked.index->getType()->isIntegerTy() ||
+      checked.staticallyOutOfBounds) {
+    return;
   }
+
+  auto emitIndexedCommit = [&]() {
+    llvm::Type *elemType = varType->getArrayElementType();
+    llvm::Value *slot =
+        Builder->CreateGEP(elemType, var.first, checked.index, name + "_slot");
+    llvm::Type *elemChars = charsType->getArrayElementType();
+    uint64_t capacity = elemChars->getArrayNumElements();
+    llvm::Value *buffer = Builder->CreateInBoundsGEP(
+        charsType, chars.first,
+        {Builder->getInt64(0), checked.index, Builder->getInt64(0)},
+        name + "_chars");
+    emitStoreCall(slot, buffer, capacity);
+  };
+
+  if (!checked.inBounds) {
+    emitIndexedCommit();
+    return;
+  }
+
+  // The preceding write already recorded STRIDE_STATUS_OUT_OF_RANGE when out
+  // of bounds; skip __stride_rt_string_store without touching companion chars.
+  llvm::Function *fn = Builder->GetInsertBlock()->getParent();
+  llvm::BasicBlock *okBB =
+      llvm::BasicBlock::Create(*TheContext, "str_commit_ok", fn);
+  llvm::BasicBlock *doneBB =
+      llvm::BasicBlock::Create(*TheContext, "str_commit_done", fn);
+  Builder->CreateCondBr(checked.inBounds, okBB, doneBB);
+
+  Builder->SetInsertPoint(okBB);
+  emitIndexedCommit();
+  Builder->CreateBr(doneBB);
+
+  Builder->SetInsertPoint(doneBB);
 }
 
 llvm::Type *StrideCompiler::getElementType(llvm::Value *V) {

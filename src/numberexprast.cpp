@@ -110,18 +110,15 @@ llvm::Value *strd::loadConditionValue(ExprAST &expr, StrideCompiler &state) {
   if (!value->getType()->isPointerTy()) {
     return value;
   }
-  llvm::Type *elemTy = type.value_or(boolTy);
-  if (elemTy->isArrayTy()) {
-    elemTy = elemTy->getArrayElementType();
-  }
+  llvm::Type *rawTy = type.value_or(boolTy);
+  llvm::Type *elemTy = rawTy->isArrayTy() ? rawTy->getArrayElementType() : rawTy;
   // A variable comes back as the address of the whole array
   if (auto *varExpr = dynamic_cast<VariableExprAST *>(&expr)) {
     auto indices = varExpr->getIndices();
     if (!indices.empty()) {
-      auto idxList = state.resolveGepIndices(indices);
-      if (!idxList.empty()) {
-        value = state.Builder->CreateGEP(elemTy, value, idxList);
-      }
+      return state.createCheckedArrayLoad(rawTy, value, indices,
+                                          varExpr->getName(),
+                                          varExpr->getIndexDataType());
     }
   }
   return state.Builder->CreateLoad(elemTy, value, "cond");

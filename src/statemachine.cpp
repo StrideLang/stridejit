@@ -598,46 +598,10 @@ strd::StateMachineExprAST::codegen(strd::StrideCompiler &state) {
         if (CondV) {
           if (varExpr && !varExpr->getIndices().empty() &&
               CondV->getType()->isPointerTy()) {
-            std::vector<llvm::Value *> idxList;
-            for (const auto &idx : varExpr->getIndices()) {
-              const size_t *intIdx = std::get_if<size_t>(&idx);
-              if (intIdx) {
-                idxList.push_back(llvm::ConstantInt::get(
-                    *state.TheContext, llvm::APInt(64, *intIdx)));
-              }
-              const std::string *strIdx = std::get_if<std::string>(&idx);
-              if (strIdx) {
-                if (t.isGenerator && *strIdx == t.generatorVar && reqArgVal) {
-                  idxList.push_back(reqArgVal);
-                } else {
-                  auto it = state.NamedValues.find(*strIdx);
-                  if (it != state.NamedValues.end()) {
-                    llvm::Value *indexVal = it->second.first;
-                    if (indexVal->getType()->isPointerTy()) {
-                      indexVal = state.Builder->CreateLoad(
-                          it->second.second.value(), indexVal, *strIdx);
-                    }
-                    if (indexVal->getType()->isFloatingPointTy()) {
-                      indexVal = state.Builder->CreateFPToSI(
-                          indexVal, state.Builder->getInt64Ty(),
-                          *strIdx + "_idx");
-                    }
-                    idxList.push_back(indexVal);
-                  }
-                }
-              }
-            }
-            if (!idxList.empty()) {
-              llvm::Type *gepElemType =
-                  valType ? valType : state.Builder->getInt32Ty();
-              if (gepElemType->isArrayTy()) {
-                gepElemType = static_cast<llvm::ArrayType *>(gepElemType)
-                                  ->getElementType();
-              }
-              CondV = state.Builder->CreateGEP(gepElemType, CondV, idxList);
-              CondV = state.Builder->CreateLoad(gepElemType, CondV,
-                                                varExpr->getName());
-            }
+            llvm::Type *rawTy = valType ? valType : state.Builder->getInt32Ty();
+            CondV = state.createCheckedArrayLoad(
+                rawTy, CondV, varExpr->getIndices(), varExpr->getName(),
+                varExpr->getIndexDataType());
           } else if (CondV->getType()->isPointerTy()) {
             llvm::Type *loadType =
                 valType ? valType : state.Builder->getInt32Ty();

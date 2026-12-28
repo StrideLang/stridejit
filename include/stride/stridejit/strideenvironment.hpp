@@ -263,6 +263,11 @@ public:
   // Only stride's --no-validate turns it off.
   void setValidate(bool validate) { m_validate = validate; }
   bool isValidating() const { return m_validate; }
+  // BoundsCheck: emit runtime bounds checks for dynamic array accesses
+  // (returning 0/off on OOB reads, skipping OOB writes, and setting
+  // STRIDE_STATUS_OUT_OF_RANGE). On by default; --no-bounds-check turns it off.
+  void setBoundsCheck(bool enabled) { mStrideEnv.boundsCheck = enabled; }
+  bool isBoundsChecking() const { return mStrideEnv.boundsCheck; }
   // The resolved trees generateIr compiled, in the order given
   const std::vector<ASTNode> &trees() const { return m_trees; }
   unsigned getCacheLine() const {

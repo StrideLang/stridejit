@@ -76,6 +76,7 @@ class VariableExprAST : public ExprAST {
   std::string Name;
   std::string Type;
   std::vector<std::variant<size_t, std::string>> Indeces;
+  std::string IndexDataType;
 
   enum Location {
     LOCATION_GLOBAL,
@@ -89,13 +90,15 @@ public:
   VariableExprAST(
       const std::string &Name,
       const std::vector<std::variant<size_t, std::string>> &Indeces =
-          std::vector<std::variant<size_t, std::string>>{})
-      : Name(Name), Indeces(Indeces) {}
+          std::vector<std::variant<size_t, std::string>>{},
+      const std::string &IndexDataType = "")
+      : Name(Name), Indeces(Indeces), IndexDataType(IndexDataType) {}
 
   std::pair<llvm::Value *, std::optional<llvm::Type *>>
   codegen(StrideCompiler &state) override;
   const std::string &getName() const { return Name; }
   std::vector<std::variant<size_t, std::string>> getIndices() const;
+  const std::string &getIndexDataType() const { return IndexDataType; }
   void collectReferencedVars(std::set<std::string> &readVars,
                              std::set<std::string> &writeVars,
                              std::set<std::string> &portProps) const override {
