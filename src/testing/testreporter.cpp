@@ -97,7 +97,7 @@ std::string TestReporter::generateJUnitXml(const std::string& suiteName) const {
     std::ostringstream ss;
     double totalTimeSec = 0.0;
     for (const auto& r : m_reports) {
-        totalTimeSec += (r.result.perfMetrics.meanNs * r.result.perfMetrics.iterations) / 1e9;
+        totalTimeSec += (r.result.perfMetrics.meanNs * r.result.perfMetrics.totalCalls()) / 1e9;
     }
 
     ss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -107,7 +107,7 @@ std::string TestReporter::generateJUnitXml(const std::string& suiteName) const {
        << std::fixed << std::setprecision(6) << totalTimeSec << "\">\n";
 
     for (const auto& r : m_reports) {
-        double testTimeSec = (r.result.perfMetrics.meanNs * r.result.perfMetrics.iterations) / 1e9;
+        double testTimeSec = (r.result.perfMetrics.meanNs * r.result.perfMetrics.totalCalls()) / 1e9;
         ss << "    <testcase name=\"" << escapeXml(r.spec.testName) << "\" classname=\""
            << escapeXml(r.spec.functionName.empty() ? suiteName : r.spec.functionName)
            << "\" time=\"" << std::fixed << std::setprecision(6) << testTimeSec << "\">\n";
