@@ -270,3 +270,190 @@ Arr[4] >> Out;
   EXPECT_FALSE(strenv.generateIr(path));
   std::remove(path.c_str());
 }
+
+namespace {
+// Runs RootDomain_process with Idx set to `index`; returns Out and whether
+// the domain's status reports an out-of-range index
+struct LocalArrayRun {
+  int32_t out;
+  bool outOfRange;
+};
+
+LocalArrayRun runWithIndex(StrideEnvironment &strenv, void *state,
+                           int32_t index) {
+  const std::string dom = "RootDomain";
+  void *args[] = {state};
+  EXPECT_TRUE(strenv.setStateVar<uint8_t>(state, "RootDomain_status", 0,
+                                          std::nullopt, dom));
+  EXPECT_TRUE(
+      strenv.setStateVar<int32_t>(state, "Idx", index, std::nullopt, dom));
+  EXPECT_EQ(strenv.invoke("RootDomain_process", args), 0);
+  return {strenv.getStateVar<int32_t>(state, "Out", std::nullopt, dom)
+              .value_or(-1),
+          (strenv.getStateVar<uint8_t>(state, "RootDomain_status",
+                                       std::nullopt, dom)
+               .value_or(0) &
+           STRIDE_STATUS_OUT_OF_RANGE) != 0};
+}
+} // namespace
+
+// A loop's local arrays live on the stack: an index out of range must not
+// read or write past them. Hearthlands' MeasureTrackRuns wrote a zero byte
+// over a saved register this way, and crashed later.
+TEST(JITBoundsTest, LoopLocalArrayIndexIsChecked) {
+  const std::string path = writeTempStride(
+      "temp_jit_bounds_loop_local.stride",
+      R"(
+use Desktop version 1.0
+
+signal Idx { default: 0 type: Int domain: RootDomain }
+signal Out { default: -1 type: Int domain: RootDomain }
+
+loop WriteScratch {
+    ports: [
+        mainInputPort InputPort { entity: Index }
+        mainOutputPort OutputPort { entity: Total }
+    ]
+    entities: [
+        signal Index { type: Int }
+        signal Total { default: 0 type: Int reset: Reset }
+        signal Scratch[4] { type: Int }
+        switch Done { default: off }
+        trigger Reset {}
+    ]
+    onExecution: Reset
+    terminateWhen: Done
+    streams: [
+        1234 >> Scratch[Index];
+        Scratch[Index] >> Total;
+        on >> Done;
+    ]
+}
+
+Idx >> WriteScratch() >> Out;
+)");
+
+  StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+
+  auto inRange = runWithIndex(strenv, statePtr.get(), 3);
+  EXPECT_EQ(inRange.out, 1234);
+  EXPECT_FALSE(inRange.outOfRange);
+
+  for (int32_t index : {4, 100, -1, -5}) {
+    SCOPED_TRACE(index);
+    auto outside = runWithIndex(strenv, statePtr.get(), index);
+    EXPECT_EQ(outside.out, 0);
+    EXPECT_TRUE(outside.outOfRange);
+  }
+}
+
+// A module keeps its arrays in its state, and they are checked there too
+TEST(JITBoundsTest, ModuleLocalArrayIndexIsChecked) {
+  const std::string path = writeTempStride(
+      "temp_jit_bounds_module_local.stride",
+      R"(
+use Desktop version 1.0
+
+signal Idx { default: 0 type: Int domain: RootDomain }
+signal Out { default: -1 type: Int domain: RootDomain }
+
+module WriteLocal {
+    ports: [
+        mainInputPort InputPort { entity: Index }
+        mainOutputPort OutputPort { entity: Value }
+    ]
+    entities: [
+        signal Index { type: Int }
+        signal Value { type: Int }
+        signal Local[4] { default: 0 type: Int }
+    ]
+    streams: [
+        1234 >> Local[Index];
+        Local[Index] >> Value;
+    ]
+}
+
+Idx >> WriteLocal() >> Out;
+)");
+
+  StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+
+  auto inRange = runWithIndex(strenv, statePtr.get(), 2);
+  EXPECT_EQ(inRange.out, 1234);
+  EXPECT_FALSE(inRange.outOfRange);
+
+  for (int32_t index : {4, 100, -1, -5}) {
+    SCOPED_TRACE(index);
+    auto outside = runWithIndex(strenv, statePtr.get(), index);
+    EXPECT_EQ(outside.out, 0);
+    EXPECT_TRUE(outside.outOfRange);
+  }
+}
+
+// A reaction has no state of its own: its local arrays live on the stack, like
+// a loop's
+TEST(JITBoundsTest, ReactionLocalArrayIndexIsChecked) {
+  const std::string path = writeTempStride(
+      "temp_jit_bounds_reaction_local.stride",
+      R"(
+use Desktop version 1.0
+
+signal Idx { default: 0 type: Int domain: RootDomain }
+signal Out { default: -1 type: Int domain: RootDomain }
+
+reaction WriteLocal {
+    ports: [
+        propertyInputPort IndexPort { name: "index" entity: Index }
+        mainOutputPort OutputPort { entity: Value }
+    ]
+    entities: [
+        signal Index { type: Int }
+        signal Value { type: Int }
+        signal Local[4] { default: 0 type: Int }
+    ]
+    streams: [
+        1234 >> Local[Index];
+        Local[Index] >> Value;
+    ]
+}
+
+on >> WriteLocal(index: Idx) >> Out;
+)");
+
+  StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+
+  auto inRange = runWithIndex(strenv, statePtr.get(), 1);
+  EXPECT_EQ(inRange.out, 1234);
+  EXPECT_FALSE(inRange.outOfRange);
+
+  for (int32_t index : {4, 100, -1, -5}) {
+    SCOPED_TRACE(index);
+    auto outside = runWithIndex(strenv, statePtr.get(), index);
+    EXPECT_EQ(outside.out, 0);
+    EXPECT_TRUE(outside.outOfRange);
+  }
+}

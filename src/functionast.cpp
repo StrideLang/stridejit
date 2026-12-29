@@ -301,7 +301,7 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
 
         // Register in NamedValues so VariableExprAST and assignments locate the
         // alloca
-        state.NamedValues[varName] = {alloca, type};
+        state.NamedValues[varName] = {alloca, llvm::ArrayType::get(type, size)};
         if (state.debugEmitter && state.debugEmitter->isInitialized()) {
           state.debugEmitter->emitLocalVariable(
               *state.Builder, alloca, varName, decl->getRelativeFilename(),
@@ -791,7 +791,7 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
         llvm::AllocaInst *alloca = state.CreateEntryBlockAllocaArray(
             TheFunction, varName, elemTy, sz);
         OldVals[varName] = nullptr;
-        state.NamedValues[varName] = {alloca, elemTy};
+        state.NamedValues[varName] = {alloca, llvm::ArrayType::get(elemTy, sz)};
       }
     }
 
