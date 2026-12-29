@@ -36,6 +36,7 @@
 #include "stride/stridejit/hostfunction.hpp"
 #include "stride/stridejit/stride_domain_table.h"
 #include "stride/stridejit/statelayout.hpp"
+#include "stride/stridejit/statemachine.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/cachemanager.h"
 #include "stride/utils/logger.h"
@@ -427,6 +428,14 @@ public:
                    const std::string &domainName = "");
 
   // Functional state machine accessors (no hardcoded string mangling required)
+  // Where a state machine's field (an Int32) is in the domain's state block:
+  // the field getActiveStateId reads and requestTransition writes. Callers
+  // that ask every step can look it up once and read it directly. Empty when
+  // the domain has no such field.
+  std::optional<size_t>
+  stateMachineFieldOffset(StateMachineField field,
+                          const std::string &smName = "",
+                          const std::string &domainName = "") const;
   std::optional<int32_t>
   getActiveStateId(const void *statePtr, const std::string &smName = "",
                    const std::string &domainName = "") const;
