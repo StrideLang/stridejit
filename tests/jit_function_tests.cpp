@@ -133,7 +133,7 @@ TEST(JITFunctionTest, StandaloneModuleSimple) {
       strenv.getFunction("ModuleSimple");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *, double *)>();
   EXPECT_NE(Entry, nullptr);
 
   double in = 3.0;
@@ -177,7 +177,7 @@ TEST(JITFunctionTest, StandaloneModule) {
       strenv.getFunction("AddTwo");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *, double *)>();
   EXPECT_NE(Entry, nullptr);
 
   double in = 3.0;

@@ -1123,7 +1123,7 @@ TEST(JITControlFlowTest, StandaloneReactionSimple) {
 
   double out = 1.0;
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *)>();
   Entry(&out);
   EXPECT_FLOAT_EQ(out, 4.0);
 }
@@ -1208,7 +1208,7 @@ TEST(JITControlFlowTest, StandaloneReaction) {
 
   double out = 1.0;
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *)>();
   Entry(&out);
   EXPECT_FLOAT_EQ(out, 4.0);
 }
@@ -1258,7 +1258,7 @@ TEST(JITControlFlowTest, StandaloneLoopSimple) {
       strenv.getFunction("LoopSimple");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(int32_t *)>();
   EXPECT_NE(Entry, nullptr);
 
   int32_t out = 0;
@@ -1353,7 +1353,7 @@ TEST(JITControlFlowTest, StandaloneLoop) {
   llvm::Expected<llvm::orc::ExecutorAddr> EntrySym = strenv.getFunction("Add");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(int32_t *, int32_t *, int32_t)>();
   EXPECT_NE(Entry, nullptr);
 
   int32_t out = 0;
