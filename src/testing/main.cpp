@@ -341,14 +341,19 @@ int main(int argc, char *argv[]) {
                  }});
           }
 
+          // The test's own flushDenormals, or its domain's
           const bool flush =
-              domainFlushesDenormals(plan, spec.functionName);
+              spec.flushDenormals.has_value()
+                  ? *spec.flushDenormals
+                  : domainFlushesDenormals(plan, spec.functionName);
           if (flush && !canFlushDenormals()) {
             TestRunResult res;
             res.passed = false;
-            res.errorMessage = "'" + spec.functionName +
-                               "' has flushDenormals on, which this processor "
-                               "cannot do";
+            const std::string who = spec.flushDenormals.has_value()
+                                        ? std::string("The test")
+                                        : "'" + spec.functionName + "'";
+            res.errorMessage =
+                who + " has flushDenormals on, which this processor cannot do";
             reporter.addResult(runSpec, res);
             continue;
           }

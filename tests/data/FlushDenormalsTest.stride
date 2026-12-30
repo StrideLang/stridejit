@@ -1,6 +1,7 @@
 # stridetest runs each test in the floating-point mode of the thread that
-# would run its domain. Half of 4.0e-308 is subnormal: a thread that flushes
-# subnormal numbers makes it 0, so scaling it back up gives 0, not 2.0e-8.
+# would run its domain, unless the test gives flushDenormals itself.
+# Half of 4.0e-308 is subnormal: a thread that flushes subnormal numbers
+# makes it 0, so scaling it back up gives 0, not 2.0e-8.
 use Desktop version 1.0
 import Testing as Testing
 
@@ -63,5 +64,28 @@ functionTest KeptOnHostThread {
     ]
     validate: [
         [ HostOut, [ 2.0e-8, 2.0e-8 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
+    ]
+}
+
+# A test's own flushDenormals overrides its domain's, either way
+functionTest FlushedByTest {
+    target: HostDom
+    flushDenormals: on
+    prepare: [
+        [ 4.0e-308, 4.0e-308 ] >> HostIn;
+    ]
+    validate: [
+        [ HostOut, [ 0.0, 0.0 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
+    ]
+}
+
+functionTest KeptByTest {
+    target: FlushedDom
+    flushDenormals: off
+    prepare: [
+        [ 4.0e-308, 4.0e-308 ] >> FlushedIn;
+    ]
+    validate: [
+        [ FlushedOut, [ 2.0e-8, 2.0e-8 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
     ]
 }

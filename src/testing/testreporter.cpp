@@ -72,8 +72,8 @@ std::string TestReporter::formatConsoleSummary() const {
     if (std::any_of(m_reports.begin(), m_reports.end(), [](const TestCaseReport& r) {
             return r.result.flushDenormals;
         })) {
-        ss << "ftz: the domain has flushDenormals on, so subnormal numbers were\n"
-              "     flushed to zero while the test ran.\n";
+        ss << "ftz: the test or its domain has flushDenormals on, so subnormal\n"
+              "     numbers were flushed to zero while the test ran.\n";
     }
     ss << "================================================================================\n";
     ss << "Summary: " << passedTests() << " passed, " << failedTests() << " failed, "
