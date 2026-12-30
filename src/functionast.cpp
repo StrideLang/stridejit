@@ -777,7 +777,40 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       }
     }
 
-    // Allocate any local non-port ArrayDeclarations in PreheaderBB
+    // A number, switch or real default as a constant of type, or null
+    auto defaultConstant = [](ASTNode node,
+                              llvm::Type *type) -> llvm::Constant * {
+      if (!node || !type) {
+        return nullptr;
+      }
+      double real = 0.0;
+      if (node->getNodeType() == AST::Int) {
+        real = double(std::static_pointer_cast<ValueNode>(node)->getIntValue());
+      } else if (node->getNodeType() == AST::Real) {
+        real = std::static_pointer_cast<ValueNode>(node)->getRealValue();
+      } else if (node->getNodeType() == AST::Switch) {
+        real = std::static_pointer_cast<ValueNode>(node)->getSwitchValue()
+                   ? 1.0
+                   : 0.0;
+      } else {
+        return nullptr;
+      }
+      if (type->isFloatingPointTy()) {
+        return llvm::ConstantFP::get(type, real);
+      }
+      if (type->isIntegerTy(1)) {
+        return llvm::ConstantInt::get(type, real != 0.0 ? 1 : 0);
+      }
+      if (type->isIntegerTy()) {
+        return llvm::ConstantInt::get(type, int64_t(real), true);
+      }
+      return nullptr;
+    };
+
+    // Allocate any local non-port ArrayDeclarations in PreheaderBB. A loop is
+    // reset on every execution, so each array starts from its default (one
+    // value for every element, or a list), or from 0 like every other signal
+    // without one: never from what the stack held
     for (const auto &decl : internalVariables) {
       if (decl && decl->getNodeType() == AST::ArrayDeclaration) {
         std::string varName = decl->getName();
@@ -790,6 +823,26 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
         llvm::Type *elemTy = state.getLLVMType(decl);
         llvm::AllocaInst *alloca = state.CreateEntryBlockAllocaArray(
             TheFunction, varName, elemTy, sz);
+        if (elemTy && elemTy->isSized()) {
+          auto defaultNode = decl->getPropertyValue("default");
+          std::vector<llvm::Constant *> elements(
+              sz, llvm::Constant::getNullValue(elemTy));
+          if (defaultNode && defaultNode->getNodeType() == AST::List) {
+            const auto &children = defaultNode->getChildren();
+            for (size_t i = 0; i < children.size() && i < elements.size();
+                 ++i) {
+              if (auto *c = defaultConstant(children[i], elemTy)) {
+                elements[i] = c;
+              }
+            }
+          } else if (auto *c = defaultConstant(defaultNode, elemTy)) {
+            std::fill(elements.begin(), elements.end(), c);
+          }
+          state.Builder->CreateStore(
+              llvm::ConstantArray::get(llvm::ArrayType::get(elemTy, sz),
+                                       elements),
+              alloca);
+        }
         OldVals[varName] = nullptr;
         state.NamedValues[varName] = {alloca, llvm::ArrayType::get(elemTy, sz)};
       }

@@ -1,0 +1,144 @@
+_domainDefinition RootDomain {
+	framework: _DesktopFramework
+	rate: -1 # -1 is 'one-shot/final' domain
+    substitutions: [ ]
+    domainIncludes: []
+    inputs: [ ]
+    outputs: [
+        signal ScratchFirst { domain: RootDomain default: -1 type: Int }
+        signal ScratchSecond { domain: RootDomain default: -1 type: Int }
+        signal UsedFirst { domain: RootDomain default: -1 type: Int }
+        signal UsedSecond { domain: RootDomain default: -1 type: Int }
+        signal MarksSum { domain: RootDomain default: -1 type: Int }
+        signal StepsSum { domain: RootDomain default: -1 type: Int }
+    ]
+	domainFunctionCode: ''
+}
+
+module Equal {
+    ports: [
+        mainOutputPort OutputPort {
+            name:       'output'
+            entity: Output
+        },
+        mainInputPort InputPort {
+            name:       'input'
+            entity: Input
+        }
+    ]
+    entities: [
+        signal Input[2] {domain: OutputPort.domain type: Int}
+		switch Output {domain: OutputPort.domain}
+    ]
+    streams: [
+       [Input[0], Input[1]] >> __Equal() >> Output;
+    ]
+}
+
+platformModule __Equal@Int_Bool {
+    inputs: [Int, Int]
+	outputs: [Switch]
+    processing: "%%outtokens:0%% = llvm::icmp eq %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+# A local array without a default starts at 0 on every execution, whatever an
+# earlier execution left on the stack (each leaves 99 in every entry)
+loop SumScratch {
+	ports: [
+		mainOutputPort OutputPort { entity: Total }
+	]
+	entities: [
+		signal Total { default: 0 type: Int reset: Reset }
+		signal Scratch[8] { type: Int }
+		signal Index { default: 0 type: Int reset: Reset }
+		switch Done { default: off }
+		trigger Reset {}
+	]
+	onExecution: Reset
+	terminateWhen: Done
+	streams: [
+		Total + Scratch[Index] >> Total;
+		99 >> Scratch[Index];
+		Index + 1 >> Index;
+		[ Index, 8 ] >> Equal() >> Done;
+	]
+}
+
+# The same for a switch array: none of the entries is on to begin with
+loop CountUsed {
+	ports: [
+		mainOutputPort OutputPort { entity: Total }
+	]
+	entities: [
+		signal Total { default: 0 type: Int reset: Reset }
+		switch Used[72] {}
+		signal Index { default: 0 type: Int reset: Reset }
+		switch Done { default: off }
+		trigger Reset {}
+	]
+	onExecution: Reset
+	terminateWhen: Done
+	streams: [
+		[ Used[Index], Total + 1, Total ] >> _SelectInt() >> Total;
+		on >> Used[Index];
+		Index + 1 >> Index;
+		[ Index, 72 ] >> Equal() >> Done;
+	]
+}
+
+platformModule _SelectInt {
+    inputs: [Switch, Int, Int]
+	outputs: [Int]
+    processing: "%%outtokens:0%% = llvm::select %%intokens:0%%, %%intokens:1%%, %%intokens:2%%"
+    inherits: [_Signal]
+}
+
+# One default for every entry
+loop SumMarks {
+	ports: [
+		mainOutputPort OutputPort { entity: Total }
+	]
+	entities: [
+		signal Total { default: 0 type: Int reset: Reset }
+		signal Marks[8] { default: 5 type: Int }
+		signal Index { default: 0 type: Int reset: Reset }
+		switch Done { default: off }
+		trigger Reset {}
+	]
+	onExecution: Reset
+	terminateWhen: Done
+	streams: [
+		Total + Marks[Index] >> Total;
+		Index + 1 >> Index;
+		[ Index, 8 ] >> Equal() >> Done;
+	]
+}
+
+# A list default, entry by entry
+loop SumSteps {
+	ports: [
+		mainOutputPort OutputPort { entity: Total }
+	]
+	entities: [
+		signal Total { default: 0 type: Int reset: Reset }
+		signal Steps[3] { default: [1, 2, 3] type: Int }
+		signal Index { default: 0 type: Int reset: Reset }
+		switch Done { default: off }
+		trigger Reset {}
+	]
+	onExecution: Reset
+	terminateWhen: Done
+	streams: [
+		Total + Steps[Index] * 10 >> Total;
+		Index + 1 >> Index;
+		[ Index, 3 ] >> Equal() >> Done;
+	]
+}
+
+SumScratch() >> ScratchFirst;
+SumScratch() >> ScratchSecond;
+CountUsed() >> UsedFirst;
+CountUsed() >> UsedSecond;
+SumMarks() >> MarksSum;
+SumSteps() >> StepsSum;

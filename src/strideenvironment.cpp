@@ -2839,6 +2839,21 @@ bool StrideEnvironment::setStateVar(void *statePtr, const std::string &varName,
   return false;
 }
 
+std::optional<size_t>
+StrideEnvironment::stateMachineFieldOffset(StateMachineField field,
+                                           const std::string &smName,
+                                           const std::string &domainName) const {
+  const auto *info = findStructInfo(mStrideEnv, domainName);
+  if (!info || !info->structType) {
+    return std::nullopt;
+  }
+  auto fieldIdxOpt = findFieldByFunctionality(*info, field, smName);
+  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size()) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(info->fieldOffsets[*fieldIdxOpt]);
+}
+
 std::optional<int32_t>
 StrideEnvironment::getActiveStateId(const void *statePtr,
                                     const std::string &smName,
@@ -2846,18 +2861,13 @@ StrideEnvironment::getActiveStateId(const void *statePtr,
   if (!statePtr) {
     return std::nullopt;
   }
-  const auto *info = findStructInfo(mStrideEnv, domainName);
-  if (!info || !info->structType) {
+  auto offset =
+      stateMachineFieldOffset(StateMachineField::ActiveStateId, smName,
+                              domainName);
+  if (!offset) {
     return std::nullopt;
   }
-
-  auto fieldIdxOpt =
-      findFieldByFunctionality(*info, StateMachineField::ActiveStateId, smName);
-  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size())
-    return std::nullopt;
-
-  uint64_t offset = info->fieldOffsets[*fieldIdxOpt];
-  const char *bytePtr = static_cast<const char *>(statePtr) + offset;
+  const char *bytePtr = static_cast<const char *>(statePtr) + *offset;
   return *reinterpret_cast<const int32_t *>(bytePtr);
 }
 
@@ -2874,27 +2884,18 @@ bool StrideEnvironment::requestTransition(
   if (!statePtr) {
     return false;
   }
-  const auto *info = findStructInfo(mStrideEnv, domainName);
-  if (!info || !info->structType) {
+  auto offset = stateMachineFieldOffset(StateMachineField::TransitionRequestId,
+                                        smName, domainName);
+  if (!offset) {
     return false;
   }
-
-  auto fieldIdxOpt = findFieldByFunctionality(
-      *info, StateMachineField::TransitionRequestId, smName);
-  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size()) {
-    return false;
-  }
-
-  uint64_t offset = info->fieldOffsets[*fieldIdxOpt];
-  char *bytePtr = static_cast<char *>(statePtr) + offset;
+  char *bytePtr = static_cast<char *>(statePtr) + *offset;
   *reinterpret_cast<int32_t *>(bytePtr) = transitionId;
 
   if (transitionArg.has_value()) {
-    auto argFieldIdxOpt = findFieldByFunctionality(
-        *info, StateMachineField::TransitionRequestArg, smName);
-    if (argFieldIdxOpt && *argFieldIdxOpt < info->fieldOffsets.size()) {
-      uint64_t argOffset = info->fieldOffsets[*argFieldIdxOpt];
-      char *argBytePtr = static_cast<char *>(statePtr) + argOffset;
+    if (auto argOffset = stateMachineFieldOffset(
+            StateMachineField::TransitionRequestArg, smName, domainName)) {
+      char *argBytePtr = static_cast<char *>(statePtr) + *argOffset;
       *reinterpret_cast<int32_t *>(argBytePtr) = transitionArg.value();
     }
   }
