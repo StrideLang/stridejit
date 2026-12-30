@@ -45,6 +45,7 @@
 // llvm forward declarations
 namespace llvm {
 class Value;
+class TargetMachine;
 }; // namespace llvm
 
 #include "llvm/ExecutionEngine/Orc/LLJIT.h"
@@ -589,6 +590,9 @@ public:
 private:
   mutable std::optional<llvm::DataLayout> m_dataLayout;
   const llvm::DataLayout *getDataLayout() const;
+  // The machine the module is compiled for: the target set with
+  // setTarget(), or the host. nullptr when neither can be created.
+  std::unique_ptr<llvm::TargetMachine> createTargetMachine() const;
   void optimizeModule();
   // Serializes every StateStructInfo::defaultConstant into defaultBytes while
   // the LLVM module is still intact. Must run before optimization (GlobalDCE

@@ -95,7 +95,8 @@ StrideEnvironment::StrideEnvironment(std::string strideRoot)
   LOG_DEBUG() << "Using STRIDEROOT = " << m_strideRoot << std::endl;
 }
 
-void StrideEnvironment::initializeJIT() {
+std::unique_ptr<llvm::TargetMachine>
+StrideEnvironment::createTargetMachine() const {
   if (!m_targetTriple.empty()) {
     llvm::InitializeAllTargetInfos();
     llvm::InitializeAllTargets();
@@ -121,51 +122,58 @@ void StrideEnvironment::initializeJIT() {
         targetCPU = "x86-64";
       }
       llvm::TargetOptions opt;
-  opt.FunctionSections = true;
-  opt.DataSections = true;
-  if (theTriple.getEnvironment() == llvm::Triple::EABIHF) {
-    opt.FloatABIType = llvm::FloatABI::Hard;
-  }
+      opt.FunctionSections = true;
+      opt.DataSections = true;
+      if (theTriple.getEnvironment() == llvm::Triple::EABIHF) {
+        opt.FloatABIType = llvm::FloatABI::Hard;
+      }
 #if LLVM_VERSION_MAJOR >= 20
-      auto TM = target->createTargetMachine(theTriple, targetCPU,
-                                            m_targetFeatures, opt, std::nullopt);
+      std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
+          theTriple, targetCPU, m_targetFeatures, opt, std::nullopt));
 #elif LLVM_VERSION_MAJOR >= 16
-      auto TM = target->createTargetMachine(theTriple.str(), targetCPU,
-                                            m_targetFeatures, opt, std::nullopt);
+      std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
+          theTriple.str(), targetCPU, m_targetFeatures, opt, std::nullopt));
 #else
-      auto TM = target->createTargetMachine(theTriple.str(), targetCPU,
-                                            m_targetFeatures, opt,
-                                            llvm::Optional<llvm::Reloc::Model>());
+      std::unique_ptr<llvm::TargetMachine> TM(target->createTargetMachine(
+          theTriple.str(), targetCPU, m_targetFeatures, opt,
+          llvm::Optional<llvm::Reloc::Model>()));
 #endif
       if (TM) {
-        m_dataLayout = TM->createDataLayout();
-        if (mStrideEnv.TheModule) {
-          mStrideEnv.TheModule->setDataLayout(*m_dataLayout);
-#if LLVM_VERSION_MAJOR >= 20
-          mStrideEnv.TheModule->setTargetTriple(TM->getTargetTriple());
-#else
-          mStrideEnv.TheModule->setTargetTriple(TM->getTargetTriple().str());
-#endif
-        }
-        return;
+        return TM;
       }
     }
   }
 
   llvm::InitializeNativeTarget();
   llvm::InitializeNativeTargetAsmPrinter();
-  if (auto JTMB = llvm::orc::JITTargetMachineBuilder::detectHost()) {
-    if (auto TM = JTMB->createTargetMachine()) {
-      m_dataLayout = (*TM)->createDataLayout();
-      if (mStrideEnv.TheModule) {
-        mStrideEnv.TheModule->setDataLayout(*m_dataLayout);
+  auto JTMB = llvm::orc::JITTargetMachineBuilder::detectHost();
+  if (!JTMB) {
+    LOG_ERROR() << "Can't detect the host machine: "
+                << llvm::toString(JTMB.takeError()) << std::endl;
+    return nullptr;
+  }
+  auto TM = JTMB->createTargetMachine();
+  if (!TM) {
+    LOG_ERROR() << "Can't create a target machine for the host: "
+                << llvm::toString(TM.takeError()) << std::endl;
+    return nullptr;
+  }
+  return std::move(*TM);
+}
+
+void StrideEnvironment::initializeJIT() {
+  auto TM = createTargetMachine();
+  if (!TM) {
+    return;
+  }
+  m_dataLayout = TM->createDataLayout();
+  if (mStrideEnv.TheModule) {
+    mStrideEnv.TheModule->setDataLayout(*m_dataLayout);
 #if LLVM_VERSION_MAJOR >= 20
-        mStrideEnv.TheModule->setTargetTriple((*TM)->getTargetTriple());
+    mStrideEnv.TheModule->setTargetTriple(TM->getTargetTriple());
 #else
-        mStrideEnv.TheModule->setTargetTriple((*TM)->getTargetTriple().str());
+    mStrideEnv.TheModule->setTargetTriple(TM->getTargetTriple().str());
 #endif
-      }
-    }
   }
 }
 
@@ -1854,12 +1862,18 @@ void StrideEnvironment::optimizeModule() {
   if (m_optimizeCode && m_optimizationLevel > 0) {
 #if LLVM_VERSION_MAJOR >= 17
     // New Pass Manager
+    // The optimizer's cost model comes from the target: the host's for the
+    // JIT, the board's for a cross-compile. Without one, LLVM assumes 32-bit
+    // vector registers, so no loop is ever vectorized. Declared first, so it
+    // outlives the analyses that point into it.
+    std::unique_ptr<llvm::TargetMachine> TM = createTargetMachine();
+
     llvm::LoopAnalysisManager LAM;
     llvm::FunctionAnalysisManager FAM;
     llvm::CGSCCAnalysisManager CGAM;
     llvm::ModuleAnalysisManager MAM;
 
-    llvm::PassBuilder PB;
+    llvm::PassBuilder PB(TM.get());
 
     PB.registerModuleAnalyses(MAM);
     PB.registerCGSCCAnalyses(CGAM);
