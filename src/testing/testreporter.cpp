@@ -49,6 +49,9 @@ std::string TestReporter::formatConsoleSummary() const {
 
         std::ostringstream meanStream;
         meanStream << std::fixed << std::setprecision(1) << r.result.perfMetrics.meanNs;
+        if (r.result.flushDenormals) {
+            meanStream << " ftz";
+        }
 
         std::ostringstream jitterStream;
         jitterStream << std::fixed << std::setprecision(2) << (r.result.perfMetrics.cv * 100.0) << "%";
@@ -66,6 +69,12 @@ std::string TestReporter::formatConsoleSummary() const {
         }
     }
 
+    if (std::any_of(m_reports.begin(), m_reports.end(), [](const TestCaseReport& r) {
+            return r.result.flushDenormals;
+        })) {
+        ss << "ftz: the domain has flushDenormals on, so subnormal numbers were\n"
+              "     flushed to zero while the test ran.\n";
+    }
     ss << "================================================================================\n";
     ss << "Summary: " << passedTests() << " passed, " << failedTests() << " failed, "
        << totalTests() << " total.\n";

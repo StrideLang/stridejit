@@ -756,9 +756,10 @@ TEST(JITDomainTest, DomainSettingsInTable) {
 
   // DesktopAudioDomain has no entry: its block domain's driver runs it
   auto block = settingsOf("DesktopAudioBlockDomain");
-  ASSERT_EQ(block.size(), 2u);
+  ASSERT_EQ(block.size(), 3u);
   EXPECT_DOUBLE_EQ(block["_AudioBufferSize"], 512.0);
   EXPECT_DOUBLE_EQ(block["_AudioNumOutputChannels"], 1.0);
+  EXPECT_DOUBLE_EQ(block["_FlushDenormals"], 1.0); // on
 
   // A domain without domainSettings has none
   for (uint32_t i = 0; i < count; ++i) {

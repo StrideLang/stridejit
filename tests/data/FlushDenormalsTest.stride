@@ -1,0 +1,67 @@
+# stridetest runs each test in the floating-point mode of the thread that
+# would run its domain. Half of 4.0e-308 is subnormal: a thread that flushes
+# subnormal numbers makes it 0, so scaling it back up gives 0, not 2.0e-8.
+use Desktop version 1.0
+import Testing as Testing
+
+# Runs inside the timer domain, on the timer's thread, which flushes
+_domainDefinition FlushedDom {
+    framework: _DesktopFramework
+    parentDomain: PlatformTimerDomain
+    substitutions: []
+    domainIncludes: []
+    inputs: [
+        signal FlushedIn { domain: FlushedDom type: Real }
+    ]
+    outputs: [
+        signal FlushedOut { domain: FlushedDom type: Real }
+    ]
+    domainFunctionCode: ''
+}
+signal FlushedHalf { domain: FlushedDom type: Real default: 0.0 }
+FlushedIn * 0.5 >> FlushedHalf;
+FlushedHalf * 1.0e300 >> FlushedOut;
+
+domainSettings TimerSettings {
+    domain: PlatformTimerDomain
+    flushDenormals: on
+}
+
+functionTest FlushedOnTimerThread {
+    target: FlushedDom
+    prepare: [
+        [ 4.0e-308, 4.0e-308 ] >> FlushedIn;
+    ]
+    validate: [
+        [ FlushedOut, [ 0.0, 0.0 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
+    ]
+}
+
+# Only a host steps it: no thread resource gives it the setting, so it keeps
+# subnormal numbers
+_domainDefinition HostDom {
+    framework: _DesktopFramework
+    rate: 1000
+    substitutions: []
+    domainIncludes: []
+    inputs: [
+        signal HostIn { domain: HostDom type: Real }
+    ]
+    outputs: [
+        signal HostOut { domain: HostDom type: Real }
+    ]
+    domainFunctionCode: ''
+}
+signal HostHalf { domain: HostDom type: Real default: 0.0 }
+HostIn * 0.5 >> HostHalf;
+HostHalf * 1.0e300 >> HostOut;
+
+functionTest KeptOnHostThread {
+    target: HostDom
+    prepare: [
+        [ 4.0e-308, 4.0e-308 ] >> HostIn;
+    ]
+    validate: [
+        [ HostOut, [ 2.0e-8, 2.0e-8 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
+    ]
+}

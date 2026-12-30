@@ -18,4 +18,5 @@ domainSettings AudioSettings {
     domain: PlatformAudioDomain
     audioBufferSize: 512
     audioNumOutputChannels: 1
+    flushDenormals: on
 }
