@@ -20,6 +20,10 @@ namespace fs = std::filesystem;
 using namespace strd;
 using namespace strd::test;
 
+// The platform flag stridetest implements (floatmode.hpp), as the desktop
+// drivers do for the threads they run
+const char *const kFlushDenormalsFlag = "_FlushDenormals";
+
 // Whether the thread that runs the domain flushes subnormal numbers to zero.
 // The setting belongs to the resource that owns the thread, so it is looked up
 // in the domain, then in the domains it runs inside: the first that has
@@ -33,7 +37,7 @@ bool domainFlushesDenormals(const ResourcePlan &plan,
     if (auto it = plan.runtimeSettings.find(name);
         it != plan.runtimeSettings.end()) {
       for (const auto &setting : it->second) {
-        if (setting.name == "_FlushDenormals") {
+        if (setting.name == kFlushDenormalsFlag) {
           return setting.value == 1.0;
         }
       }
@@ -350,7 +354,7 @@ int main(int argc, char *argv[]) {
           if (auto settings = plan.testSettings.find(spec.testName);
               settings != plan.testSettings.end()) {
             for (const auto &[name, value] : settings->second.values) {
-              if (name == "_FlushDenormals") {
+              if (name == kFlushDenormalsFlag) {
                 testFlush = value == 1.0;
               } else {
                 unapplied += (unapplied.empty() ? "" : ", ") + name;
@@ -361,7 +365,7 @@ int main(int argc, char *argv[]) {
             TestRunResult res;
             res.passed = false;
             res.errorMessage = "stridetest cannot apply " + unapplied +
-                               " to a test. It applies: _FlushDenormals";
+                               " to a test. It applies: " + kFlushDenormalsFlag;
             reporter.addResult(runSpec, res);
             continue;
           }
@@ -375,7 +379,7 @@ int main(int argc, char *argv[]) {
                 testFlush ? std::string("The test's domainSettings")
                           : "'" + spec.functionName + "'";
             res.errorMessage =
-                who + " has flushDenormals on, which this processor cannot do";
+                who + " has " + kFlushDenormalsFlag + " on, which this processor cannot do";
             reporter.addResult(runSpec, res);
             continue;
           }

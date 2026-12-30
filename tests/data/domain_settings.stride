@@ -11,16 +11,16 @@ A + 1.0 >> A;
 
 domainSettings TimerSettings {
     domain: PlatformTimerDomain
-    configuration: [
+    options: [
         configurationValue { option: _TimerRate value: 250 }
     ]
 }
 
 domainSettings AudioSettings {
     domain: PlatformAudioDomain
-    configuration: [
+    options: [
         configurationValue { option: _AudioBufferSize value: 512 },
         configurationValue { option: _AudioNumOutputChannels value: 1 },
-        _FlushDenormals
+        FlushDenormals
     ]
 }

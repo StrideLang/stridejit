@@ -25,7 +25,7 @@ FlushedHalf * 1.0e300 >> FlushedOut;
 
 domainSettings TimerSettings {
     domain: PlatformTimerDomain
-    configuration: [ _FlushDenormals ]
+    options: [ FlushDenormals ]
 }
 
 functionTest FlushedOnTimerThread {
@@ -93,12 +93,12 @@ functionTest KeptByTest {
 
 domainSettings FlushedByTestSettings {
     domain: FlushedByTest
-    configuration: [ _FlushDenormals ]
+    options: [ FlushDenormals ]
 }
 
 domainSettings KeptByTestSettings {
     domain: KeptByTest
-    configuration: [
+    options: [
         configurationSwitch { option: _FlushDenormals value: off }
     ]
 }
