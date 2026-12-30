@@ -1,5 +1,5 @@
 # stridetest runs each test in the floating-point mode of the thread that
-# would run its domain, unless the test's configuration gives flushDenormals.
+# would run its domain, unless a domainSettings gives the test _FlushDenormals.
 # Half of 4.0e-308 is subnormal: a thread that flushes subnormal numbers
 # makes it 0, so scaling it back up gives 0, not 2.0e-8.
 use Desktop version 1.0
@@ -25,7 +25,7 @@ FlushedHalf * 1.0e300 >> FlushedOut;
 
 domainSettings TimerSettings {
     domain: PlatformTimerDomain
-    flushDenormals: on
+    configuration: [ _FlushDenormals ]
 }
 
 functionTest FlushedOnTimerThread {
@@ -67,16 +67,12 @@ functionTest KeptOnHostThread {
     ]
 }
 
-# A test's configuration overrides its domain's, either way. HostDom holds
-# no thread, so the configuration gives it the main thread's settings
-testConfiguration Flushed {
-    resources: [_MainThread]
-    flushDenormals: on
-}
-
+# A domainSettings whose domain is a test overrides the target's settings in
+# that test, either way. HostDom holds no thread, so the test requires the
+# main thread for its settings
 functionTest FlushedByTest {
     target: HostDom
-    configuration: Flushed
+    requiresResources: [_MainThread]
     prepare: [
         [ 4.0e-308, 4.0e-308 ] >> HostIn;
     ]
@@ -87,11 +83,22 @@ functionTest FlushedByTest {
 
 functionTest KeptByTest {
     target: FlushedDom
-    configuration: testConfiguration { flushDenormals: off }
     prepare: [
         [ 4.0e-308, 4.0e-308 ] >> FlushedIn;
     ]
     validate: [
         [ FlushedOut, [ 2.0e-8, 2.0e-8 ] ] >> Testing::ExpectNear(epsilon: 1.0e-12);
+    ]
+}
+
+domainSettings FlushedByTestSettings {
+    domain: FlushedByTest
+    configuration: [ _FlushDenormals ]
+}
+
+domainSettings KeptByTestSettings {
+    domain: KeptByTest
+    configuration: [
+        configurationSwitch { option: _FlushDenormals value: off }
     ]
 }

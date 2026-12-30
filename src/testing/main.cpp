@@ -342,19 +342,18 @@ int main(int argc, char *argv[]) {
                  }});
           }
 
-          // The settings the test's configuration gives, which stridetest
+          // The settings a domainSettings gives the test, which stridetest
           // applies as the target's driver would. Of the rest, those of the
           // thread that runs the target apply
           std::optional<bool> testFlush;
           std::string unapplied;
-          if (auto config = plan.testConfigurations.find(spec.testName);
-              config != plan.testConfigurations.end()) {
-            for (const auto &[name, value] : config->second.values) {
+          if (auto settings = plan.testSettings.find(spec.testName);
+              settings != plan.testSettings.end()) {
+            for (const auto &[name, value] : settings->second.values) {
               if (name == "_FlushDenormals") {
                 testFlush = value == 1.0;
               } else {
-                unapplied += (unapplied.empty() ? "" : ", ") +
-                             ResourcePlan::propertyForSetting(name);
+                unapplied += (unapplied.empty() ? "" : ", ") + name;
               }
             }
           }
@@ -362,7 +361,7 @@ int main(int argc, char *argv[]) {
             TestRunResult res;
             res.passed = false;
             res.errorMessage = "stridetest cannot apply " + unapplied +
-                               " to a test. It applies: flushDenormals";
+                               " to a test. It applies: _FlushDenormals";
             reporter.addResult(runSpec, res);
             continue;
           }
@@ -373,7 +372,7 @@ int main(int argc, char *argv[]) {
             TestRunResult res;
             res.passed = false;
             const std::string who =
-                testFlush ? std::string("The test's configuration")
+                testFlush ? std::string("The test's domainSettings")
                           : "'" + spec.functionName + "'";
             res.errorMessage =
                 who + " has flushDenormals on, which this processor cannot do";
