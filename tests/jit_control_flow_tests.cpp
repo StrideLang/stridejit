@@ -1456,6 +1456,27 @@ TEST(JITControlFlowTest, LoopArrayIteratorsAndDeinterleave) {
   }
 }
 
+// The optimizer gets the target's cost model, so the unit-stride loops above
+// are vectorized. Without it LLVM assumes 32-bit vector registers and no loop
+// ever was, metadata or not.
+TEST(JITControlFlowTest, UnitStrideLoopsAreVectorized) {
+  strd::StrideEnvironment strenv;
+  // emitAllFunctions: generates and optimizes the whole module now
+  ASSERT_TRUE(strenv.generateIr(
+      STRIDEJIT_TESTS_SOURCE_DIR "loop_array_iterators.stride", true));
+  size_t vectorInstructions = 0;
+  for (const auto &fn : *strenv.mStrideEnv.TheModule) {
+    for (const auto &bb : fn) {
+      for (const auto &inst : bb) {
+        if (inst.getType()->isVectorTy()) {
+          ++vectorInstructions;
+        }
+      }
+    }
+  }
+  EXPECT_GT(vectorInstructions, 0u);
+}
+
 // A Real sequence's step can be 0, NaN or point away from the limit at run
 // time: the loop runs no trips instead of a count fptosi made up
 TEST(JITControlFlowTest, LoopRealSequenceBadStepRunsNoTrips) {
