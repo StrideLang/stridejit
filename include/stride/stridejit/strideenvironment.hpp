@@ -312,6 +312,9 @@ public:
     bool hasReset{false};
     bool hasProcess{false};
     bool hasStop{false};
+    // Runtime settings a domainSettings gives a value, its own and those of
+    // the subdomains its process runs: name, value
+    std::vector<std::pair<std::string, double>> settings;
   };
   // After generateIr
   std::vector<ProgramDomain> programDomains() const;

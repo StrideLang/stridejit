@@ -4652,6 +4652,24 @@ StrideEnvironment::programDomains() const {
   }
   collect(mStrideEnv.m_tree);
 
+  // The values domainSettings give runtime settings
+  const ResourcePlan plan = resourcePlan();
+  auto givenSettings = [&](const std::string &domainName,
+                           std::vector<std::pair<std::string, double>> &out) {
+    auto it = plan.runtimeSettings.find(domainName);
+    if (it == plan.runtimeSettings.end()) {
+      return;
+    }
+    for (const auto &setting : it->second) {
+      if (setting.given &&
+          std::none_of(out.begin(), out.end(), [&](const auto &entry) {
+            return entry.first == setting.name;
+          })) {
+        out.emplace_back(setting.name, setting.value);
+      }
+    }
+  };
+
   auto &module = *mStrideEnv.TheModule;
   for (const auto &decl : decls) {
     const std::string &name = decl->getName();
@@ -4715,6 +4733,16 @@ StrideEnvironment::programDomains() const {
     domain.hasReset = reset && !reset->isDeclaration();
     domain.hasProcess = true;
     domain.hasStop = stop && !stop->isDeclaration();
+    // Its own settings, then those of the subdomains its process runs,
+    // which have no entry of their own
+    givenSettings(name, domain.settings);
+    for (const auto &child : decls) {
+      auto parent = child->getPropertyValue("parentDomain");
+      if (parent && ASTQuery::getNodeName(parent) == name &&
+          mStrideEnv.parentTickedDomains.count(child->getName())) {
+        givenSettings(child->getName(), domain.settings);
+      }
+    }
     result.push_back(domain);
   }
   return result;
@@ -4737,8 +4765,11 @@ bool StrideEnvironment::emitDomainTable() {
   auto *infoTy = llvm::StructType::create(
       ctx,
       {ptrTy, ptrTy, ptrTy, f64, i32, i32, i32, ptrTy, ptrTy, ptrTy, ptrTy,
-       ptrTy, ptrTy, ptrTy},
+       ptrTy, ptrTy, ptrTy, ptrTy, i32},
       "StrideDomainInfo");
+  // StrideDomainSetting
+  auto *settingTy =
+      llvm::StructType::create(ctx, {ptrTy, f64}, "StrideDomainSetting");
   auto *nullPtr = llvm::ConstantPointerNull::get(ptrTy);
 
   auto cString = [&](const std::string &text) -> llvm::Constant * {
@@ -4789,6 +4820,22 @@ bool StrideEnvironment::emitDomainTable() {
                                               domain.rateDefault, mStrideEnv),
           ptrTy);
     }
+    // The values domainSettings give its runtime settings
+    llvm::Constant *settings = nullPtr;
+    if (!domain.settings.empty()) {
+      std::vector<llvm::Constant *> items;
+      for (const auto &[settingName, value] : domain.settings) {
+        items.push_back(llvm::ConstantStruct::get(
+            settingTy,
+            {cString(settingName), llvm::ConstantFP::get(f64, value)}));
+      }
+      auto *arrayTy = llvm::ArrayType::get(settingTy, items.size());
+      auto *gv = new llvm::GlobalVariable(
+          module, arrayTy, true, llvm::GlobalValue::PrivateLinkage,
+          llvm::ConstantArray::get(arrayTy, items),
+          "__stride_dt_settings_" + domain.name);
+      settings = llvm::ConstantExpr::getPointerCast(gv, ptrTy);
+    }
     entries.push_back(llvm::ConstantStruct::get(
         infoTy,
         {cString(domain.name), cString(domain.parent), cString(domain.driver),
@@ -4800,7 +4847,8 @@ bool StrideEnvironment::emitDomainTable() {
          thunk(domain.name, "_reset"), thunk(domain.name, "_process"),
          thunk(domain.name, "_stop"),
          cString(rateVariable == nullPtr ? std::string() : domain.rateSetting),
-         rateVariable}));
+         rateVariable, settings,
+         llvm::ConstantInt::get(i32, domain.settings.size())}));
   }
   auto *tableTy = llvm::ArrayType::get(infoTy, entries.size());
   auto *table = new llvm::GlobalVariable(
