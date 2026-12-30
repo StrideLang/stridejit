@@ -951,7 +951,8 @@ TEST(JITControlFlowTest, DomainOnResetAndRateAdapter) {
     std::ifstream hdr(headerPath);
     std::string header((std::istreambuf_iterator<char>(hdr)),
                        std::istreambuf_iterator<char>());
-    EXPECT_NE(header.find("void RootDomain_reset("), std::string::npos);
+    EXPECT_NE(header.find("int32_t RootDomain_reset(void)"),
+              std::string::npos);
   }
   std::remove(headerPath.c_str());
   ASSERT_TRUE(strenv.compileInMemory());

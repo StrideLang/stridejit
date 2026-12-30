@@ -1,0 +1,66 @@
+# What a C host calls (hostinterface.hpp): inputs and outputs of each kind,
+# module memory with a default, and a parent domain whose signals are shared
+# with a subdomain.
+
+_domainDefinition HostDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [
+        signal In { domain: HostDomain type: Real default: 3.0 }
+        signal Values[4] { domain: HostDomain type: Int }
+        switch Enable { domain: HostDomain }
+        string Label { domain: HostDomain }
+    ]
+    outputs: [
+        signal Sum { domain: HostDomain type: Real }
+        signal Copies[4] { domain: HostDomain type: Int }
+        switch Enabled { domain: HostDomain }
+        string LabelOut { domain: HostDomain }
+    ]
+    domainFunctionCode: ''
+}
+
+_domainDefinition HostParent {
+    framework: _DesktopFramework
+    rate: 100
+    inputs: [
+        signal ParentIn { domain: HostParent type: Int }
+    ]
+    outputs: [
+        signal ParentOut { domain: HostParent type: Int }
+    ]
+    domainFunctionCode: ''
+}
+
+_domainDefinition HostChild {
+    framework: _DesktopFramework
+    parentDomain: HostParent
+    rate: 100
+    domainFunctionCode: ''
+}
+
+module Accumulator {
+    ports: [
+        mainInputPort InputPort { entity: Value }
+        mainOutputPort OutputPort { entity: Out }
+    ]
+    entities: [
+        signal Value { type: Real domain: OutputPort.domain }
+        signal Out   { type: Real domain: OutputPort.domain }
+        signal Total { default: 100.0 type: Real domain: OutputPort.domain }
+    ]
+    streams: [
+        Total + Value >> Total;
+        Total >> Out;
+    ]
+}
+
+signal ChildTicks { type: Int default: 0 domain: HostChild }
+
+In >> Accumulator() >> Sum;
+Values >> Copies;
+Enable >> Enabled;
+Label >> LabelOut;
+
+ChildTicks + 1 >> ChildTicks;
+ParentIn * 2 >> ParentOut;

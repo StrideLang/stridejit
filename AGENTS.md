@@ -26,6 +26,7 @@ This document outlines critical architectural patterns, code generation invarian
     auto *Entry = EntrySym->toPtr<void (*)(int32_t*, double*, bool*)>();
     Entry(&inInt, &inReal, &out);
     ```
+- **C hosts get other functions**: a domain that needs state takes `__state` first and reads its inputs from that block, not from the pointers. A C host has no block to pass, so `setHostInterface(true)` (before `generateIr`) adds wrappers that keep the state in the object and copy inputs and outputs (`hostinterface.cpp`). `generateCHeaderString` declares only those. Board runtimes, the domain table and the JIT keep calling the functions above.
 - **Outputs vs. Globals**:
   - Declarations inside `outputs: [ ... ]` are parameters passed by pointer to `_process`. They are **not** global signals and cannot be looked up via `strenv.getGlobal<T>`.
   - Only signals/switches declared at the root/domain level outside of `inputs`/`outputs` are globals accessible via `strenv.getGlobal<T>("Name")`.
