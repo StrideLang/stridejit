@@ -1,5 +1,5 @@
 # stridetest runs each test in the floating-point mode of the thread that
-# would run its domain, unless the test gives flushDenormals itself.
+# would run its domain, unless the test's configuration gives flushDenormals.
 # Half of 4.0e-308 is subnormal: a thread that flushes subnormal numbers
 # makes it 0, so scaling it back up gives 0, not 2.0e-8.
 use Desktop version 1.0
@@ -67,10 +67,16 @@ functionTest KeptOnHostThread {
     ]
 }
 
-# A test's own flushDenormals overrides its domain's, either way
+# A test's configuration overrides its domain's, either way. HostDom holds
+# no thread, so the configuration gives it the main thread's settings
+testConfiguration Flushed {
+    resources: [_MainThread]
+    flushDenormals: on
+}
+
 functionTest FlushedByTest {
     target: HostDom
-    flushDenormals: on
+    configuration: Flushed
     prepare: [
         [ 4.0e-308, 4.0e-308 ] >> HostIn;
     ]
@@ -81,7 +87,7 @@ functionTest FlushedByTest {
 
 functionTest KeptByTest {
     target: FlushedDom
-    flushDenormals: off
+    configuration: testConfiguration { flushDenormals: off }
     prepare: [
         [ 4.0e-308, 4.0e-308 ] >> FlushedIn;
     ]

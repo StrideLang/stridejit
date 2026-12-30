@@ -27,7 +27,6 @@
 #include <vector>
 #include <variant>
 #include <cstdint>
-#include <optional>
 
 namespace strd::test {
 
@@ -72,9 +71,6 @@ struct FunctionTestSpec {
     std::vector<SignalStreamVector> validateStreams;
     size_t tickCount{1};
     double timeoutSeconds{0.0};
-    // The test's flushDenormals: on or off whatever its domain says. Left
-    // out, the test runs in the mode of the thread that runs its domain
-    std::optional<bool> flushDenormals;
 };
 
 } // namespace strd::test

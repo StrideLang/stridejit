@@ -422,13 +422,6 @@ FunctionTestSpec SpecExtractor::extractSingleTest(const ASTNode &testNode) {
       }
     }
 
-    // Floating-point mode the test asks for (none: its domain's)
-    auto flushVal = decl->getPropertyValue("flushDenormals");
-    if (flushVal && flushVal->getNodeType() == AST::Switch) {
-      spec.flushDenormals =
-          std::static_pointer_cast<ValueNode>(flushVal)->getSwitchValue();
-    }
-
     // Prepare streams
     auto prepNode = decl->getPropertyValue("prepare");
     if (prepNode) {

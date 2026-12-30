@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <fstream>
 #include <iostream>
 #include <string>
@@ -341,17 +342,39 @@ int main(int argc, char *argv[]) {
                  }});
           }
 
-          // The test's own flushDenormals, or its domain's
+          // The settings the test's configuration gives, which stridetest
+          // applies as the target's driver would. Of the rest, those of the
+          // thread that runs the target apply
+          std::optional<bool> testFlush;
+          std::string unapplied;
+          if (auto config = plan.testConfigurations.find(spec.testName);
+              config != plan.testConfigurations.end()) {
+            for (const auto &[name, value] : config->second.values) {
+              if (name == "_FlushDenormals") {
+                testFlush = value == 1.0;
+              } else {
+                unapplied += (unapplied.empty() ? "" : ", ") +
+                             ResourcePlan::propertyForSetting(name);
+              }
+            }
+          }
+          if (!unapplied.empty()) {
+            TestRunResult res;
+            res.passed = false;
+            res.errorMessage = "stridetest cannot apply " + unapplied +
+                               " to a test. It applies: flushDenormals";
+            reporter.addResult(runSpec, res);
+            continue;
+          }
           const bool flush =
-              spec.flushDenormals.has_value()
-                  ? *spec.flushDenormals
-                  : domainFlushesDenormals(plan, spec.functionName);
+              testFlush ? *testFlush
+                        : domainFlushesDenormals(plan, spec.functionName);
           if (flush && !canFlushDenormals()) {
             TestRunResult res;
             res.passed = false;
-            const std::string who = spec.flushDenormals.has_value()
-                                        ? std::string("The test")
-                                        : "'" + spec.functionName + "'";
+            const std::string who =
+                testFlush ? std::string("The test's configuration")
+                          : "'" + spec.functionName + "'";
             res.errorMessage =
                 who + " has flushDenormals on, which this processor cannot do";
             reporter.addResult(runSpec, res);
