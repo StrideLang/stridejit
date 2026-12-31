@@ -915,9 +915,7 @@ TEST(JITAudioTest, Channels) {
 }
 
 // Audio channels are operands of an expression
-// Disabled, compiler bug: "Unknown variable name: AudioIn". Only a channel alone
-// in a stream is read.
-TEST(JITAudioTest, DISABLED_ChannelExpression) {
+TEST(JITAudioTest, ChannelExpression) {
   AudioDevice::run("audio_channel_expression.stride", 2);
   if (HasFatalFailure()) {
     return;
@@ -982,8 +980,7 @@ TEST(JITAudioTest, DISABLED_ArraysThroughModule) {
 }
 
 // An audio channel is the value of a module's property
-// Disabled, compiler bug: "Unknown variable name: AudioIn".
-TEST(JITAudioTest, DISABLED_ChannelProperty) {
+TEST(JITAudioTest, ChannelProperty) {
   AudioDevice::run("audio_channel_property.stride", 2);
   if (HasFatalFailure()) {
     return;
@@ -1013,8 +1010,7 @@ TEST(JITAudioTest, DISABLED_ModuleState) {
 }
 
 // A trigger or a switch resets a module's state: 1 to 9, then 1 again
-// Disabled, compiler bug: "Unknown variable name: Reset", and the state isn't
-// kept.
+// Disabled, compiler bug: the state isn't kept, so every frame gives 1.
 TEST(JITAudioTest, DISABLED_ModuleStateReset) {
   AudioDevice::run("audio_module_reset.stride", 2);
   if (HasFatalFailure()) {

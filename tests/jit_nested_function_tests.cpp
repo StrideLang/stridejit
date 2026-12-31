@@ -1103,9 +1103,7 @@ private:
 } // namespace
 
 // A module call is an operand of an expression
-// Disabled, compiler bug: compiling crashes ("can't generate code for
-// Counter()"). Through a signal (Counter() >> C; C + 0.5 >> Out;) it compiles.
-TEST(JITNestedFunctionTest, DISABLED_ModuleCallInExpression) {
+TEST(JITNestedFunctionTest, ModuleCallInExpression) {
   RootProgram program("module_call_in_expression.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({}, 1), (std::vector<double>{1.5}));
@@ -1113,9 +1111,7 @@ TEST(JITNestedFunctionTest, DISABLED_ModuleCallInExpression) {
 }
 
 // A module call is a member of a list
-// Disabled, compiler bug: compiling crashes ("can't generate code for
-// Counter()"). Through a signal (Counter() >> C; [C, 0.5] >> ...) it compiles.
-TEST(JITNestedFunctionTest, DISABLED_ModuleCallInList) {
+TEST(JITNestedFunctionTest, ModuleCallInList) {
   RootProgram program("module_call_in_list.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({}, 1), (std::vector<double>{10.5}));
@@ -1132,9 +1128,7 @@ TEST(JITNestedFunctionTest, DISABLED_PropertyListExpansion) {
 }
 
 // A comparison feeds a module's trigger input
-// Disabled, compiler bug: the comparison's result isn't found ("Unknown
-// variable name: __intermediate_Greater...").
-TEST(JITNestedFunctionTest, DISABLED_ComparisonToModuleTrigger) {
+TEST(JITNestedFunctionTest, ComparisonToModuleTrigger) {
   RootProgram program("comparison_to_module_trigger.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{7}));
@@ -1142,9 +1136,7 @@ TEST(JITNestedFunctionTest, DISABLED_ComparisonToModuleTrigger) {
 }
 
 // A comparison of a module's array input triggers an inline reaction
-// Disabled, compiler bug: compiling crashes, and the comparison's result
-// isn't found. With [Input[0], Input[1]] in place of Input it compiles.
-TEST(JITNestedFunctionTest, DISABLED_ArrayComparisonToReaction) {
+TEST(JITNestedFunctionTest, ArrayComparisonToReaction) {
   RootProgram program("comparison_of_array_to_reaction.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({5, 2}, 1), (std::vector<double>{2}));
@@ -1160,9 +1152,7 @@ TEST(JITNestedFunctionTest, ConstantPropertiesByName) {
 }
 
 // Every call of a module that holds a reaction has its own state
-// Disabled, compiler bug: a signal that only a reaction changes isn't kept
-// in the module's state, so the calls are generated without it.
-TEST(JITNestedFunctionTest, DISABLED_CallsOfModuleWithReaction) {
+TEST(JITNestedFunctionTest, CallsOfModuleWithReaction) {
   RootProgram program("module_with_reaction_calls.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({1, 1}, 3), (std::vector<double>{1, 1, 1}));
@@ -1187,7 +1177,7 @@ TEST(JITNestedFunctionTest, ReactionPortRate) {
 }
 
 // The same, with a port name the module doesn't have
-// Disabled, compiler bug: compiling crashes ("Unknown port property name:
+// Disabled, compiler bug: compiling fails ("Unknown port property name:
 // ScaledPort_rate"). The rate is only found under the module's port name.
 TEST(JITNestedFunctionTest, DISABLED_ReactionPortRateOwnName) {
   RootProgram program("reaction_port_rate_own_name.stride");
@@ -1197,9 +1187,7 @@ TEST(JITNestedFunctionTest, DISABLED_ReactionPortRateOwnName) {
 }
 
 // Two calls of a module whose reaction updates its counter count on their own
-// Disabled, compiler bug: the calls share one counter, so the second call gives
-// 2 on the first tick. Counted without the reaction, each call has its own.
-TEST(JITNestedFunctionTest, DISABLED_ModuleReactionCounterCalls) {
+TEST(JITNestedFunctionTest, ModuleReactionCounterCalls) {
   RootProgram program("module_reaction_counter_calls.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({0}, 2), (std::vector<double>{1, 1}));
