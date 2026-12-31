@@ -877,15 +877,35 @@ ResetExprAST::codegen(StrideCompiler &state) {
   llvm::BasicBlock *MergeBB =
       llvm::BasicBlock::Create(*state.TheContext, "ifcont", TheFunction);
 
+  llvm::BasicBlock *SkippedBB = state.Builder->GetInsertBlock();
   state.Builder->CreateCondBr(V, ThenBB, MergeBB);
   state.Builder->SetInsertPoint(ThenBB);
 
+  const auto valuesBefore = state.NamedValues;
   for (auto &expr : Expressions) {
     expr->codegen(state);
   }
 
+  llvm::BasicBlock *ThenEndBB = state.Builder->GetInsertBlock();
   state.Builder->CreateBr(MergeBB);
   state.Builder->SetInsertPoint(MergeBB);
+
+  // A loop's signals are values, not storage: one written here has its new
+  // value only when the condition was on, and keeps the one it had otherwise
+  for (const auto &[name, before] : valuesBefore) {
+    auto after = state.NamedValues.find(name);
+    if (after == state.NamedValues.end() || !before.first ||
+        !after->second.first || after->second.first == before.first ||
+        before.first->getType()->isPointerTy() ||
+        after->second.first->getType() != before.first->getType()) {
+      continue;
+    }
+    llvm::PHINode *merged =
+        state.Builder->CreatePHI(before.first->getType(), 2, name);
+    merged->addIncoming(before.first, SkippedBB);
+    merged->addIncoming(after->second.first, ThenEndBB);
+    after->second.first = merged;
+  }
 
   return {nullptr, std::nullopt};
 }

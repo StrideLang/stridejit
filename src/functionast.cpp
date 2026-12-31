@@ -1803,6 +1803,7 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
     if (llvm::verifyFunction(*TheFunction, &verifyStream)) {
       LOG_ERROR() << "Invalid IR generated for " << TheFunction->getName().str()
                   << ": " << verifyStream.str() << std::endl;
+      ++state.compileErrors; // LLVM can crash on it, or compile it wrongly
     }
   }
   if (Logger::isDebugEnabled()) {

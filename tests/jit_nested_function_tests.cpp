@@ -80,6 +80,25 @@ TEST(JITNestedFunctionTest, ReactionInLoop) {
   }
 }
 
+// The reaction runs in the second iteration only: before it, its output has
+// its default, and after it, the value it was given
+TEST(JITNestedFunctionTest, ReactionInLoopSometimes) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "reaction_in_loop_sometimes.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.setStateVar(statePtr.get(), "List", 10, 0, "RootDomain");
+  strenv.setStateVar(statePtr.get(), "List", 20, 1, "RootDomain");
+  strenv.setStateVar(statePtr.get(), "List", 30, 2, "RootDomain");
+  strenv.invoke("RootDomain_process", args);
+  auto out = strenv.getStateVar<int32_t>(statePtr.get(), "Out", std::nullopt,
+                                         "RootDomain");
+  EXPECT_EQ(out.value_or(-1), 0 + 22 + 22);
+}
 TEST(JITNestedFunctionTest, LoopInLoop) {
   strd::StrideEnvironment strenv;
 

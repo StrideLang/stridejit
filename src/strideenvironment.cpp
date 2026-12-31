@@ -911,6 +911,9 @@ bool StrideEnvironment::generateIr(const std::vector<std::string> &paths,
 
     if (emitAllFunctions) {
       generateAllRootFunctions(tree);
+      if (mStrideEnv.compileErrors > 0) {
+        return false;
+      }
     }
   }
 
@@ -983,6 +986,9 @@ bool StrideEnvironment::generateIr(ASTNode root, bool emitAllFunctions) {
 
   if (emitAllFunctions) {
     generateAllRootFunctions(root);
+    if (mStrideEnv.compileErrors > 0) {
+      return false;
+    }
   }
   if (m_hostInterface && !emitHostInterface()) {
     return false;

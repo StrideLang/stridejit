@@ -7,6 +7,7 @@
 #include "stride/parser/valuenode.h"
 #include "stride/stridejit/binaryexprast.hpp"
 #include "stride/stridejit/exprast.hpp"
+#include "stride/stridejit/functionast.hpp"
 #include "stride/stridejit/listexprast.hpp"
 #include "stride/stridejit/numberexprast.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
@@ -87,6 +88,40 @@ TEST(UnsupportedExprASTTest, FailsTheCompilation) {
     }
     EXPECT_EQ(state.compileErrors, 1u) << node->toText();
   }
+}
+
+// Leaves IR that LLVM's verifier rejects: a call with an argument too few
+class InvalidCallExprAST : public strd::ExprAST {
+public:
+  std::pair<llvm::Value *, std::optional<llvm::Type *>>
+  codegen(strd::StrideCompiler &state) override {
+    auto *type = llvm::Type::getInt32Ty(*state.TheContext);
+    auto callee = state.TheModule->getOrInsertFunction(
+        "takes_one", llvm::FunctionType::get(type, {type}, false));
+    // Built with a type of no parameters, as CreateCall asserts the count
+    auto *call = state.Builder->CreateCall(
+        llvm::FunctionType::get(type, false), callee.getCallee());
+    call->mutateFunctionType(llvm::cast<llvm::Function>(callee.getCallee())
+                                 ->getFunctionType());
+    return {call, type};
+  }
+};
+
+// Invalid IR fails the compilation, instead of only being logged
+TEST(FunctionASTTest, InvalidIrFailsTheCompilation) {
+  auto errorsOf = [](std::unique_ptr<strd::ExprAST> body) {
+    strd::StrideCompiler state;
+    std::vector<strd::PrototypeArg> none;
+    strd::FunctionAST function(
+        std::make_unique<strd::PrototypeAST>("test", none, none, none, none,
+                                             none, none),
+        std::move(body));
+    function.callType = strd::CallableType::Module;
+    EXPECT_NE(function.codegen(state), nullptr);
+    return state.compileErrors;
+  };
+  EXPECT_EQ(errorsOf(std::make_unique<strd::RealExprAST>(1.0)), 0u);
+  EXPECT_EQ(errorsOf(std::make_unique<InvalidCallExprAST>()), 1u);
 }
 
 TEST(VariableExprASTTest, MultipleVariables) {
