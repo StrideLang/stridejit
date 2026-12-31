@@ -8,6 +8,7 @@
 #include "stride/utils/logger.h"
 
 #include "stride/stridejit/binaryexprast.hpp"
+#include "stride/stridejit/listexprast.hpp"
 #include "stride/stridejit/numberexprast.hpp"
 #include "stride/stridejit/functionast.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
@@ -138,6 +139,80 @@ static std::string describeOperand(const ExprAST *expr) {
   return "<" + name + ">";
 }
 
+// Stores the members of a list in an array: `[A, B * 2.0] >> Out`. Returns
+// false if they don't fill it exactly.
+static bool assignListToArray(StrideCompiler &state, ListExprAST &list,
+                              VariableExprAST &destination,
+                              llvm::Value *storage, llvm::Type *storageType) {
+  if (!storage->getType()->isPointerTy() || !storageType->isArrayTy() ||
+      !destination.getIndices().empty()) {
+    return false;
+  }
+  llvm::Type *elementType = storageType->getArrayElementType();
+  const uint64_t size = storageType->getArrayNumElements();
+  auto element = [&](uint64_t i) {
+    auto target = std::make_unique<VariableExprAST>(
+        destination.getName(),
+        std::vector<std::variant<size_t, std::string>>{size_t(i)});
+    target->dataType = destination.dataType;
+    return target;
+  };
+
+  auto &members = list.elements();
+  if (state.isStringType(elementType)) {
+    // An assignment of its own copies the characters too
+    std::set<std::string> read, written, ports;
+    list.collectReferencedVars(read, written, ports);
+    if (members.size() != size || read.count(destination.getName())) {
+      return false;
+    }
+    for (uint64_t i = 0; i < size; ++i) {
+      BinaryExprAST assignment('=', element(i), std::move(members[i]));
+      assignment.codegen(state);
+    }
+    return true;
+  }
+
+  // Every member is read before the first is stored: [A[1], A[0]] >> A
+  std::vector<llvm::Value *> values;
+  for (auto &member : members) {
+    const bool isSigned = !isUnsignedDataType(state, member->dataType);
+    auto add = [&](llvm::Value *value) {
+      values.push_back(state.convertValue(
+          value, elementType, isSigned,
+          !isUnsignedDataType(state, destination.dataType)));
+    };
+    auto *variable = dynamic_cast<VariableExprAST *>(member.get());
+    if (variable && variable->getIndices().empty()) {
+      auto [whole, wholeType] = variable->codegen(state);
+      if (whole && whole->getType()->isPointerTy() && wholeType &&
+          (*wholeType)->isArrayTy()) {
+        for (uint64_t i = 0; i < (*wholeType)->getArrayNumElements(); ++i) {
+          auto *address = state.Builder->CreateConstInBoundsGEP2_64(
+              *wholeType, whole, 0, i);
+          add(state.Builder->CreateLoad((*wholeType)->getArrayElementType(),
+                                        address));
+        }
+        continue;
+      }
+    }
+    llvm::Value *value = loadConditionValue(*member, state);
+    if (!value || !value->getType()->isSingleValueType()) {
+      return false;
+    }
+    add(value);
+  }
+  if (values.size() != size) {
+    return false;
+  }
+  for (uint64_t i = 0; i < size; ++i) {
+    state.createCheckedArrayStore(storageType, storage,
+                                  element(i)->getIndices(), values[i],
+                                  destination.getName());
+  }
+  return true;
+}
+
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 BinaryExprAST::codegen(StrideCompiler &state) {
   if (Logger::isDebugEnabled()) {
@@ -171,7 +246,10 @@ BinaryExprAST::codegen(StrideCompiler &state) {
     }
     // Codegen the RHS.
     auto [Val, TypePtr] = RHS->codegen(state);
-    if (!Val || Val->getType()->isVoidTy() || !Val->getType()->isSized())
+    auto *list = dynamic_cast<ListExprAST *>(RHS.get());
+    const bool isVariableList = list && Val && Val->getType()->isTokenTy();
+    if (!Val || Val->getType()->isVoidTy() ||
+        (!Val->getType()->isSized() && !isVariableList))
       return {Val, std::nullopt};
     // Look up the name.
     llvm::Value *Variable = nullptr;
@@ -201,6 +279,16 @@ BinaryExprAST::codegen(StrideCompiler &state) {
       //     //"global_val"          // Optional: debugging name for the
       //     register
       // );
+    }
+    if (isVariableList) {
+      if (!VariableType ||
+          !assignListToArray(state, *list, *LHSE, Variable, *VariableType)) {
+        LOG_ERROR() << locationText() << ": can't write a list of "
+                    << list->elements().size() << " to " << LHSE->getName()
+                    << std::endl;
+        ++state.compileErrors;
+      }
+      return {Val, std::nullopt};
     }
     if (Logger::isDebugEnabled()) {
       std::string s;
