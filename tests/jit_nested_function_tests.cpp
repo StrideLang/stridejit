@@ -1138,3 +1138,31 @@ TEST(JITNestedFunctionTest, ModulePropertyOutput) {
   EXPECT_EQ(program.tick({4}, 2), (std::vector<double>{6, 4}));
   EXPECT_EQ(program.tick({-1}, 2), (std::vector<double>{1, -1}));
 }
+
+// A reaction in a module reads its own port's rate
+TEST(JITNestedFunctionTest, ReactionPortRate) {
+  RootProgram program("reaction_port_rate.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{10}));
+  EXPECT_EQ(program.tick({2}, 1), (std::vector<double>{20}));
+}
+
+// The same, with a port name the module doesn't have
+// Disabled, compiler bug: compiling crashes ("Unknown port property name:
+// ScaledPort_rate"). The rate is only found under the module's port name.
+TEST(JITNestedFunctionTest, DISABLED_ReactionPortRateOwnName) {
+  RootProgram program("reaction_port_rate_own_name.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{10}));
+  EXPECT_EQ(program.tick({2}, 1), (std::vector<double>{20}));
+}
+
+// Two calls of a module whose reaction updates its counter count on their own
+// Disabled, compiler bug: the calls share one counter, so the second call gives
+// 2 on the first tick. Counted without the reaction, each call has its own.
+TEST(JITNestedFunctionTest, DISABLED_ModuleReactionCounterCalls) {
+  RootProgram program("module_reaction_counter_calls.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({0}, 2), (std::vector<double>{1, 1}));
+  EXPECT_EQ(program.tick({0}, 2), (std::vector<double>{2, 2}));
+}

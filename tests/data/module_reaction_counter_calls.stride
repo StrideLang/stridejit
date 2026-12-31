@@ -1,0 +1,35 @@
+# A reaction that gives an output updates its module's counter: each call of the
+# module counts on its own
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: 10
+    inputs: [ signal In { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module CountTicks {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+        signal Count { domain: OutputPort.domain type: Real default: 0.0 }
+        reaction Advance {
+            ports: [ mainOutputPort OutputPort { entity: Current } ]
+            entities: [ signal Current { domain: OutputPort.domain type: Real } ]
+            streams: [
+                Count + 1.0 >> Count;
+                Count >> Current;
+            ]
+        }
+    ]
+    streams: [
+        on >> Advance() >> Output;
+    ]
+}
+
+In >> CountTicks() >> Out[0];
+In >> CountTicks() >> Out[1];
