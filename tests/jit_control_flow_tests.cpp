@@ -1823,6 +1823,8 @@ TEST(JITControlFlowTest, EntitiesOnlyReactionsUse) {
     EXPECT_EQ(integer("Single"), 1 + outer);
     EXPECT_EQ(integer("Named"), 4 + outer);
     EXPECT_EQ(integer("Nested"), 2 + inner);
+    EXPECT_EQ(integer("Deep"), 5 + inner);
+    EXPECT_EQ(integer("Called"), 6 + inner);
     EXPECT_EQ(integer("Elements", 0), 3);
     EXPECT_EQ(integer("Elements", 1), 3 + inner);
     EXPECT_EQ(integer("Elements", 2), 3);

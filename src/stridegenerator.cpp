@@ -5922,6 +5922,60 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
   return generated;
 }
 
+namespace {
+// The entities a callable's body uses. A reaction or loop it calls gets the
+// entities around it as arguments, so the callable has to have them too.
+std::vector<ASTNode>
+entitiesUsedByCallable(const std::shared_ptr<DeclarationNode> &funcDecl,
+                       const ScopeStack &scope, const ASTNode &tree,
+                       std::set<const DeclarationNode *> &visited) {
+  if (!visited.insert(funcDecl.get()).second) {
+    return {};
+  }
+  auto used = ASTQuery::getUsedEntitiesInStreams(funcDecl);
+  for (const char *name : {"terminateWhen", "onExecution", "onTermination"}) {
+    auto node = funcDecl->getPropertyValue(name);
+    if (node && node->getNodeType() == AST::Entity) {
+      used.push_back(node);
+    }
+  }
+
+  auto funcType = ASTQuery::findTypeDeclaration(funcDecl, scope, tree);
+  if (!funcType || !ASTQuery::isDomainMember(funcType, scope, tree)) {
+    return used;
+  }
+  for (const auto &block :
+       ASTQuery::getContainedStreamEntities(funcDecl, scope, tree)) {
+    for (const auto &stream : block.streams) {
+      for (const auto &node : ASTQuery::getStreamNodes(stream)) {
+        if (!node || node->getNodeType() != AST::Function) {
+          continue;
+        }
+        auto callee = ASTQuery::findDeclarationForNode(node, scope, tree);
+        auto calleeType =
+            callee ? ASTQuery::findTypeDeclaration(callee, scope, tree)
+                   : nullptr;
+        if (!calleeType || !ASTQuery::isCallable(calleeType, scope, tree) ||
+            !ASTQuery::isDomainMember(calleeType, scope, tree)) {
+          continue;
+        }
+        const auto calleeEntities = ASTQuery::getModuleEntities(callee);
+        ScopeStack calleeScope = scope;
+        calleeScope.push_back({callee, calleeEntities});
+        for (const auto &entity :
+             entitiesUsedByCallable(callee, calleeScope, tree, visited)) {
+          if (!ASTQuery::findDeclarationForNode(
+                  entity, {{callee, calleeEntities}}, nullptr)) {
+            used.push_back(entity);
+          }
+        }
+      }
+    }
+  }
+  return used;
+}
+} // namespace
+
 bool StrideGenerator::resolveIOParamsFromDefinition(
     std::shared_ptr<DeclarationNode> funcDecl,
     std::shared_ptr<FunctionNode> funcInstance, ASTNode tree,
@@ -5996,17 +6050,9 @@ bool StrideGenerator::resolveIOParamsFromDefinition(
   }
 
   if (ioParamsResolved) {
-    auto usedEntities = ASTQuery::getUsedEntitiesInStreams(funcDecl);
-    auto termNode = funcDecl->getPropertyValue("terminateWhen");
-    if (termNode && termNode->getNodeType() == AST::Entity) {
-      usedEntities.push_back(termNode);
-    }
-    for (const char *trigger : {"onExecution", "onTermination"}) {
-      auto triggerNode = funcDecl->getPropertyValue(trigger);
-      if (triggerNode && triggerNode->getNodeType() == AST::Entity) {
-        usedEntities.push_back(triggerNode);
-      }
-    }
+    std::set<const DeclarationNode *> visited;
+    auto usedEntities =
+        entitiesUsedByCallable(funcDecl, functionScope, tree, visited);
     std::vector<std::string> seen;
     for (const auto &entity : usedEntities) {
       std::shared_ptr<DeclarationNode> outEntityDecl;

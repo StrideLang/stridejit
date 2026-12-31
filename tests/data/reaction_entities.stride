@@ -27,16 +27,21 @@ signal Count { type: Int default: 0 }
 # Used in one reaction, in a nested one, and in a named one
 signal Single { type: Int default: 1 }
 signal Nested { type: Int default: 2 }
+signal Deep { type: Int default: 5 }
+signal Called { type: Int default: 6 }
 signal Elements[3] { type: Int default: 3 }
 signal Listed[2] { type: Real default: [0.5, 1.5] }
 signal Named { type: Int default: 4 }
 switch Flag { default: on }
 
 reaction AddToNamed { streams: [ Named + 1 >> Named; ] }
+reaction AddToCalled { streams: [ Called + 1 >> Called; ] }
 
 Gate >> reaction { Single + 1 >> Single; };
 Gate >> reaction { Inner >> reaction { Nested + 1 >> Nested; }; };
 Gate >> reaction { Inner >> reaction { Elements.previous[1] + 1 >> Elements[1]; }; };
+Gate >> reaction { Inner >> reaction { Inner >> reaction { Deep + 1 >> Deep; }; }; };
+Gate >> reaction { Inner >> AddToCalled(); };
 Gate >> reaction { Listed[1] + 1.0 >> Listed[1]; };
 Gate >> reaction { off >> Flag; };
 Gate >> AddToNamed();
