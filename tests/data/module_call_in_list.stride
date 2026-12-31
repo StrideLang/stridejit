@@ -1,0 +1,36 @@
+# A module call is a member of the list another module takes as its input
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [  ]
+    outputs: [ signal Out { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Counter {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        signal Output { domain: OutputPort.domain type: Real }
+        signal Value { domain: OutputPort.domain type: Real default: 0.0 }
+    ]
+    streams: [
+        Value + 1.0 >> Value;
+        Value >> Output;
+    ]
+}
+
+module TensAndUnits {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+    ]
+    streams: [
+        Input[0] * 10.0 + Input[1] >> Output;
+    ]
+}
+
+[Counter(), 0.5] >> TensAndUnits() >> Out;

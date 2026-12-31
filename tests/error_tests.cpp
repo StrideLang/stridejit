@@ -65,6 +65,24 @@ TEST(JITErrorTest, SemanticError) {
   remove(semantic_error_file);
 }
 
+// A `use` of a platform that isn't there names it and fails to compile
+TEST(JITErrorTest, UnknownPlatform) {
+  const char *file = "unknown_platform.stride";
+  std::ofstream out(file);
+  out << "use NoSuchPlatform version 1.0" << std::endl
+      << "signal Count { type: Int default: 0 }" << std::endl
+      << "Count + 1 >> Count;" << std::endl;
+  out.close();
+
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  EXPECT_FALSE(strenv.generateIr(file));
+  const std::string logs = strd::Logger::getBufferedOutput();
+  EXPECT_NE(logs.find("NoSuchPlatform"), std::string::npos) << logs;
+
+  remove(file);
+}
+
 TEST(JITErrorTest, EmptyFile) {
   // Create an empty file for testing
   const char *empty_file = "empty.stride";

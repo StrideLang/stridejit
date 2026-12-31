@@ -1,0 +1,22 @@
+# An audio channel is a property's value
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+module Scale {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+        propertyInputPort FactorPort { name: "factor" entity: Factor }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+        signal Factor { domain: OutputPort.domain }
+    ]
+    streams: [
+        Input * Factor >> Output;
+    ]
+}
+
+AudioIn[0] >> Scale(factor: AudioIn[1]) >> AudioOut[0];

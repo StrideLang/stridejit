@@ -1,0 +1,34 @@
+# Module state in the audio domain counts from frame to frame and across blocks,
+# until a trigger or a switch resets it
+use Desktop version 1.0
+
+module CountTrigger {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        trigger Reset { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+        signal Value { domain: OutputPort.domain default: 1 reset: Reset }
+    ]
+    streams: [
+        Value >> Output;
+        Value + 1 >> Value;
+        [Value, 10] >> Equal() >> Reset;
+    ]
+}
+
+module CountSwitch {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        switch Reset { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+        signal Value { domain: OutputPort.domain default: 1 reset: Reset }
+    ]
+    streams: [
+        Value >> Output;
+        Value + 1 >> Value;
+        [Value, 10] >> Equal() >> Reset;
+    ]
+}
+
+CountTrigger() >> AudioOut[0];
+CountSwitch() >> AudioOut[1];

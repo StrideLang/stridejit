@@ -1,0 +1,30 @@
+# A module writes a second output through a propertyOutputPort
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module AddTwo {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+        propertyOutputPort OriginalPort { name: "original" entity: Original }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+        signal Original { domain: OutputPort.domain type: Real }
+    ]
+    streams: [
+        Input >> Original;
+        Input + 2.0 >> Output;
+    ]
+}
+
+signal Copy { domain: RootDomain type: Real }
+
+In >> AddTwo(original: Copy) >> Out[0];
+Copy >> Out[1];

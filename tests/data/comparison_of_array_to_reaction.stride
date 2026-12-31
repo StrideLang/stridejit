@@ -1,0 +1,47 @@
+# A module compares the two members of its array input and an inline reaction
+# overwrites the output with the second when the first is greater
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In[2] { domain: RootDomain type: Real } ]
+    outputs: [ signal Out { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Greater {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { domain: OutputPort.domain type: Real }
+        switch Output { domain: OutputPort.domain }
+    ]
+    streams: [
+        [Input[0], Input[1]] >> __Greater() >> Output;
+    ]
+}
+
+platformModule __Greater@Real_Bool {
+    inputs: [Real, Real]
+    outputs: [Switch]
+    processing: "%%outtokens:0%% = llvm::fcmp ogt %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+module Smaller {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+    ]
+    streams: [
+        Input[0] >> Output;
+        Input >> Greater() >> reaction { Input[1] >> Output; };
+    ]
+}
+
+In >> Smaller() >> Out;
