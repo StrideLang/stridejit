@@ -34,8 +34,8 @@ switch Gate { default: off }
 signal Count { type: Int default: 0 }
 signal X { type: Int default: 3 }
 signal Seen { type: Int default: 0 }
-signal Arr[2] { type: Int default: 0 }
-signal Twice { type: Int default: 0 }
+signal Arr[2] { type: Int default: 1 }
+signal Twice { type: Int default: 1 }
 
 Gate >> CountOn() >> Count;
 

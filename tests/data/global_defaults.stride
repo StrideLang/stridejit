@@ -1,0 +1,10 @@
+# Signals two domains share are globals. They start at their defaults.
+
+_domainDefinition RootDomain { framework: _DesktopFramework rate: none }
+_domainDefinition ControlDomain { framework: _DesktopFramework rate: 100 parentDomain: RootDomain }
+
+signal Level { type: Real default: 0.25 domain: ControlDomain }
+signal Steps[2] { type: Int default: 6 domain: ControlDomain }
+
+Level + 1.0 >> Level;
+Steps[0] + 1 >> Steps[0];
