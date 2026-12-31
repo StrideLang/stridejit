@@ -1,0 +1,33 @@
+# Constants given to properties by name work like the same values written in the
+# call, for an array sized by its port and for a single value
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Combine {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+        propertyInputPort ValuesPort { name: "values" entity: Values }
+        propertyInputPort OffsetPort { name: "offset" entity: Offset }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+        constant Values[ValuesPort.size] { type: Real }
+        constant Offset { type: Real }
+    ]
+    streams: [
+        (Input + Values[0]) * Values[2] + Offset >> Output;
+    ]
+}
+
+constant Multiple[3] { value: [1.0, 2.0, 3.0] }
+constant Single { value: 0.8 }
+
+In >> Combine(values: Multiple offset: Single) >> Out[0];
+In >> Combine(values: [1.0, 2.0, 3.0] offset: 0.8) >> Out[1];

@@ -1,4 +1,9 @@
 #include "gtest/gtest.h"
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 // stridejit
 #include "stride/stridejit/strideenvironment.hpp"
@@ -1012,4 +1017,124 @@ TEST(JITNestedFunctionTest, SameNamedReactionsInDifferentModules) {
   ASSERT_TRUE(outB.has_value());
   EXPECT_DOUBLE_EQ(*outA, 6.0);
   EXPECT_DOUBLE_EQ(*outB, 15.0);
+}
+
+namespace {
+
+// A program whose RootDomain takes In and gives Out, run one tick at a time.
+// Both are Real: single values, or arrays when a tick has several.
+struct RootProgram {
+  strd::StrideEnvironment env;
+  std::shared_ptr<void> state;
+  bool compiled{false};
+
+  explicit RootProgram(const std::string &fixture) {
+    compiled = env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR + fixture) &&
+               env.compileInMemory();
+    if (compiled) {
+      state = env.allocateSharedState("RootDomain");
+      compiled = state != nullptr;
+    }
+  }
+
+  std::vector<double> tick(const std::vector<double> &in, int numOut) {
+    for (size_t i = 0; i < in.size(); ++i) {
+      EXPECT_TRUE(env.setStateVar(state.get(), "In", in[i],
+                                  index(int(i), int(in.size())),
+                                  "RootDomain"));
+    }
+    void *args[] = {state.get()};
+    env.invoke("RootDomain_process", args);
+    std::vector<double> out;
+    for (int i = 0; i < numOut; ++i) {
+      auto value = env.getStateVar<double>(state.get(), "Out",
+                                           index(i, numOut), "RootDomain");
+      EXPECT_TRUE(value.has_value());
+      out.push_back(value.value_or(std::nan("")));
+    }
+    return out;
+  }
+
+private:
+  static std::optional<int> index(int i, int size) {
+    return size > 1 ? std::optional<int>(i) : std::nullopt;
+  }
+};
+
+} // namespace
+
+// A module call is an operand of an expression
+// Disabled, compiler bug: compiling crashes ("can't generate code for
+// Counter()"). Through a signal (Counter() >> C; C + 0.5 >> Out;) it compiles.
+TEST(JITNestedFunctionTest, DISABLED_ModuleCallInExpression) {
+  RootProgram program("module_call_in_expression.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{1.5}));
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{2.5}));
+}
+
+// A module call is a member of a list
+// Disabled, compiler bug: compiling crashes ("can't generate code for
+// Counter()"). Through a signal (Counter() >> C; [C, 0.5] >> ...) it compiles.
+TEST(JITNestedFunctionTest, DISABLED_ModuleCallInList) {
+  RootProgram program("module_call_in_list.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{10.5}));
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{20.5}));
+}
+
+// A list given to a single-value property makes one call per member
+// Disabled, compiler bug: "can't generate code for Source(...)" is logged, but
+// compiling succeeds and the outputs stay 0.
+TEST(JITNestedFunctionTest, DISABLED_PropertyListExpansion) {
+  RootProgram program("module_property_list_expansion.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 2), (std::vector<double>{3, 5}));
+}
+
+// A comparison feeds a module's trigger input
+// Disabled, compiler bug: the comparison's result isn't found ("Unknown
+// variable name: __intermediate_Greater...").
+TEST(JITNestedFunctionTest, DISABLED_ComparisonToModuleTrigger) {
+  RootProgram program("comparison_to_module_trigger.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{7}));
+  EXPECT_EQ(program.tick({-1}, 1), (std::vector<double>{5}));
+}
+
+// A comparison of a module's array input triggers an inline reaction
+// Disabled, compiler bug: compiling crashes, and the comparison's result
+// isn't found. With [Input[0], Input[1]] in place of Input it compiles.
+TEST(JITNestedFunctionTest, DISABLED_ArrayComparisonToReaction) {
+  RootProgram program("comparison_of_array_to_reaction.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({5, 2}, 1), (std::vector<double>{2}));
+  EXPECT_EQ(program.tick({1, 2}, 1), (std::vector<double>{1}));
+}
+
+// A property takes a constant, or a constant array, by name
+TEST(JITNestedFunctionTest, ConstantPropertiesByName) {
+  RootProgram program("module_constant_properties.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({2}, 2),
+            (std::vector<double>{(2.0 + 1.0) * 3.0 + 0.8, (2.0 + 1.0) * 3.0 + 0.8}));
+}
+
+// Every call of a module that holds a reaction has its own state
+// Disabled, compiler bug: a signal that only a reaction changes isn't kept
+// in the module's state, so the calls are generated without it.
+TEST(JITNestedFunctionTest, DISABLED_CallsOfModuleWithReaction) {
+  RootProgram program("module_with_reaction_calls.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1, 1}, 3), (std::vector<double>{1, 1, 1}));
+  EXPECT_EQ(program.tick({1, 0}, 3), (std::vector<double>{2, 1, 2}));
+  EXPECT_EQ(program.tick({1, 1}, 3), (std::vector<double>{3, 2, 3}));
+}
+
+// A module gives a second output through a propertyOutputPort
+TEST(JITNestedFunctionTest, ModulePropertyOutput) {
+  RootProgram program("module_property_output.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({4}, 2), (std::vector<double>{6, 4}));
+  EXPECT_EQ(program.tick({-1}, 2), (std::vector<double>{1, -1}));
 }

@@ -1,0 +1,6 @@
+# All the audio inputs go to all the audio outputs
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+AudioIn >> AudioOut;

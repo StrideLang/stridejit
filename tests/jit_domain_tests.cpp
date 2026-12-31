@@ -797,4 +797,188 @@ TEST(JITDomainTest, NodeMapKeepsInsertionOrder) {
   EXPECT_EQ(copy.find(std::make_shared<strd::AST>()), copy.end());
 }
 
+// A stand-in for the audio device: known input samples, and the outputs of
+// every frame kept to be checked.
+struct AudioDevice {
+  static constexpr int kChannels = 2;
+  static int frame;
+  static std::vector<std::vector<double>> outputs;
+
+  static double input(int32_t channel, int frame) {
+    return channel == 0 ? 0.25 + frame * 0.5 : 100.0 - frame;
+  }
+  static void nextFrame() {
+    ++frame;
+    outputs.push_back(std::vector<double>(kChannels, 0.0));
+  }
+  static double read(int32_t channel) {
+    return channel >= 0 && channel < kChannels ? input(channel, frame) : 0.0;
+  }
+  static void write(int32_t channel, double value) {
+    if (channel >= 0 && channel < kChannels && !outputs.empty()) {
+      outputs.back()[size_t(channel)] = value;
+    }
+  }
+
+  // Runs a program for some blocks; the outputs are empty if it fails.
+  static void run(const std::string &fixture, int blocks) {
+    frame = -1;
+    outputs.clear();
+    strd::StrideEnvironment strenv;
+    strenv.registerHostFunction("__stride_audio_next_frame", &nextFrame);
+    strenv.registerHostFunction("__stride_audio_in", &read);
+    strenv.registerHostFunction("__stride_audio_out", &write);
+    ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR + fixture));
+    ASSERT_TRUE(strenv.emitDomainTable());
+    ASSERT_TRUE(strenv.compileInMemory());
+    uint32_t count = 0;
+    const StrideDomainInfo *table = strenv.domainTable(&count);
+    ASSERT_NE(table, nullptr);
+    for (uint32_t i = 0; i < count; ++i) {
+      if (std::string(table[i].name) != "DesktopAudioBlockDomain") {
+        continue;
+      }
+      std::shared_ptr<void> state;
+      if (table[i].state_size) {
+        state = strenv.allocateSharedState(table[i].name);
+      }
+      table[i].init(state.get());
+      for (int block = 0; block < blocks; ++block) {
+        table[i].process(state.get());
+      }
+    }
+    ASSERT_EQ(outputs.size(), size_t(blocks) * 64u);
+  }
+};
+int AudioDevice::frame = -1;
+std::vector<std::vector<double>> AudioDevice::outputs;
+
+// Audio channels read and written by index
+TEST(JITAudioTest, Channels) {
+  AudioDevice::run("audio_channels.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], right) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], left) << "frame " << f;
+  }
+}
+
+// Audio channels are operands of an expression
+// Disabled, compiler bug: "Unknown variable name: AudioIn". Only a channel alone
+// in a stream is read.
+TEST(JITAudioTest, DISABLED_ChannelExpression) {
+  AudioDevice::run("audio_channel_expression.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], left * 0.5 + right) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], 0.0) << "frame " << f;
+  }
+}
+
+// AudioIn >> AudioOut copies every channel
+// Disabled, compiler bug: one read without a channel is generated, and the output
+// is garbage.
+TEST(JITAudioTest, DISABLED_WholeArrays) {
+  AudioDevice::run("audio_whole_arrays.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], left) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], right) << "frame " << f;
+  }
+}
+
+// Lists of audio channels on both sides of a stream
+// Disabled, compiler bug: nothing is reported, but the outputs stay 0.
+TEST(JITAudioTest, DISABLED_ChannelLists) {
+  AudioDevice::run("audio_channel_lists.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], right) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], left) << "frame " << f;
+  }
+}
+
+// A module takes AudioIn and gives AudioOut as arrays
+// Disabled, compiler bug: as in WholeArrays, the read and the write are
+// generated without a channel.
+TEST(JITAudioTest, DISABLED_ArraysThroughModule) {
+  AudioDevice::run("audio_arrays_through_module.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], right) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], left) << "frame " << f;
+  }
+}
+
+// An audio channel is the value of a module's property
+// Disabled, compiler bug: "Unknown variable name: AudioIn".
+TEST(JITAudioTest, DISABLED_ChannelProperty) {
+  AudioDevice::run("audio_channel_property.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const double left = AudioDevice::input(0, f);
+    const double right = AudioDevice::input(1, f);
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], left * right) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], 0.0) << "frame " << f;
+  }
+}
+
+// A module's state lasts from frame to frame and across blocks
+// Disabled, compiler bug: the state isn't kept, so every frame gives 1. In
+// RootDomain it is kept.
+TEST(JITAudioTest, DISABLED_ModuleState) {
+  AudioDevice::run("audio_module_state.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], 1 + f) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], 0.0) << "frame " << f;
+  }
+}
+
+// A trigger or a switch resets a module's state: 1 to 9, then 1 again
+// Disabled, compiler bug: "Unknown variable name: Reset", and the state isn't
+// kept.
+TEST(JITAudioTest, DISABLED_ModuleStateReset) {
+  AudioDevice::run("audio_module_reset.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], 1 + f % 9) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], 1 + f % 9) << "frame " << f;
+  }
+}
+
 } // namespace

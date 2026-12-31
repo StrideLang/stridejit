@@ -1,0 +1,21 @@
+# The audio arrays are what a module takes and gives
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+module Swap {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { domain: OutputPort.domain }
+        signal Output[2] { domain: OutputPort.domain }
+    ]
+    streams: [
+        Input[0] >> Output[1];
+        Input[1] >> Output[0];
+    ]
+}
+
+AudioIn >> Swap() >> AudioOut;

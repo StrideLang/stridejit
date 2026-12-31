@@ -1,0 +1,56 @@
+# Each call of a module whose reaction changes the module's signal keeps its own
+# state: two calls with their own input, and two calls in a row
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In[2] { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[3] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Greater {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { domain: OutputPort.domain type: Real }
+        switch Output { domain: OutputPort.domain }
+    ]
+    streams: [
+        [Input[0], Input[1]] >> __Greater() >> Output;
+    ]
+}
+
+platformModule __Greater@Real_Bool {
+    inputs: [Real, Real]
+    outputs: [Switch]
+    processing: "%%outtokens:0%% = llvm::fcmp ogt %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+module CountWhileHigh {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+        signal Count { domain: OutputPort.domain type: Real default: 0.0 }
+        switch High { domain: OutputPort.domain }
+        reaction Advance {
+            streams: [
+                Count + 1.0 >> Count;
+            ]
+        }
+    ]
+    streams: [
+        [Input, 0.2] >> Greater() >> High >> Advance();
+        Count >> Output;
+    ]
+}
+
+In[0] >> CountWhileHigh() >> Out[0];
+In[1] >> CountWhileHigh() >> Out[1];
+In[1] >> CountWhileHigh() >> CountWhileHigh() >> Out[2];
