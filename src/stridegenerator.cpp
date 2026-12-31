@@ -3566,6 +3566,10 @@ void StrideGenerator::collectInputArgs(
         exprs.pop_back();
         splitArrayInput(args.MainIn.args, input, funcDecl, scope, tree);
         auto prevTypes = CodeAnalysis::getOutputDataTypes(input, scope, tree);
+        if (args.MainIn.args.size() > 1 && prevTypes.size() == 1) {
+          // One type for the whole array: every element has it
+          prevTypes.resize(args.MainIn.args.size(), prevTypes[0]);
+        }
         for (const auto &prevType : prevTypes) {
           auto typeName = ASTQuery::getNodeName(prevType);
           if (!typeName.empty() &&
@@ -5098,6 +5102,13 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
 
           generated[domainName].expr.push_back(std::move(newCall));
         }
+      } else if (funcDecl->getEntityType() == "platformModule") {
+        // It has no streams, so there is nothing to generate in its place
+        LOG_ERROR() << func->getRelativeFilename() << ":" << func->getLine()
+                    << ": no variant of platformModule " << func->getName()
+                    << " takes these inputs and gives this output"
+                    << std::endl;
+        ++state.compileErrors;
       } else { // is not external function
         // Reuse the callable declaration matched above. Re-looking it up by
         // name could return a same-named non-callable (e.g. a transition).

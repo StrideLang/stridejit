@@ -4414,6 +4414,20 @@ LLVMCommandAST::codegen(StrideCompiler &state) {
     assert(0 == 1);
   }
 
+  // Nothing assigns an intermediate, so its result is stored here. Any other
+  // destination is assigned from the value returned.
+  auto *outVar = OutArgs.empty()
+                     ? nullptr
+                     : dynamic_cast<VariableExprAST *>(OutArgs[0].get());
+  if (outval && outVar && outVar->isIntermediate) {
+    auto [storage, storageType] = outVar->codegen(state);
+    if (storage && storage->getType()->isPointerTy() &&
+        storageType.has_value() && storageType.value()) {
+      state.Builder->CreateStore(
+          convertScalar(state, outval, storageType.value()), storage);
+    }
+  }
+
   return {outval, outtype};
 }
 
