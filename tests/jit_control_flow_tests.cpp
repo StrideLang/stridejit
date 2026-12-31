@@ -1739,3 +1739,50 @@ TEST(JITControlFlowTest, PreviousTickAndPersistentModuleState) {
                                          "RootDomain"),
             18);
 }
+
+// An inline reaction reads .previous of the entities around it, in a module
+// and in a domain, and keeps their values on the ticks it doesn't run
+TEST(JITControlFlowTest, PreviousInInlineReaction) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated = strenv.generateIr(
+      STRIDEJIT_TESTS_SOURCE_DIR "previous_in_inline_reaction.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+  // Only reactions use these two, so they are globals
+  auto *elements = strenv.getGlobal<int32_t>("Arr");
+  auto *twice = strenv.getGlobal<int32_t>("Twice");
+  ASSERT_NE(elements, nullptr);
+  ASSERT_NE(twice, nullptr);
+  struct Tick {
+    bool gate;
+    int count, seen, x, element, twice;
+  };
+  for (const Tick &tick : {Tick{false, 0, 0, 13, 0, 0},
+                           Tick{true, 1, 13, 23, 5, 1},
+                           Tick{true, 2, 23, 33, 10, 3},
+                           Tick{false, 2, 23, 43, 10, 3},
+                           Tick{true, 3, 43, 53, 15, 7}}) {
+    strenv.setStateVar(statePtr.get(), "Gate", tick.gate, std::nullopt,
+                       "RootDomain");
+    strenv.invoke("RootDomain_process", args);
+    auto value = [&](const char *name) {
+      auto found = strenv.getStateVar<int32_t>(statePtr.get(), name,
+                                               std::nullopt, "RootDomain");
+      EXPECT_TRUE(found.has_value()) << name;
+      return found.value_or(-1);
+    };
+    EXPECT_EQ(value("Count"), tick.count);
+    EXPECT_EQ(value("Seen"), tick.seen);
+    EXPECT_EQ(value("X"), tick.x);
+    EXPECT_EQ(elements[0], 0);
+    EXPECT_EQ(elements[1], tick.element);
+    EXPECT_EQ(*twice, tick.twice);
+  }
+}
