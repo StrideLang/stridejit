@@ -741,6 +741,15 @@ buildPlatformEntityCall(const std::shared_ptr<DeclarationNode> &typeDecl,
     return nullptr;
   }
   const std::string &fnName = externCall->symbol;
+  if (externFunc.llvmFunctionType &&
+      inArgs.size() != externFunc.llvmFunctionType->getNumParams()) {
+    LOG_ERROR() << typeDecl->getName() << " takes "
+                << externFunc.llvmFunctionType->getNumParams()
+                << " values (an index and what is written) and got "
+                << inArgs.size() << ": name one element of the array, as in "
+                << "Name[0]" << std::endl;
+    ++state.compileErrors;
+  }
   if (!state.TheModule->getFunction(fnName)) {
     auto *ft = externFunc.llvmFunctionType;
     auto *newFunc = llvm::Function::Create(

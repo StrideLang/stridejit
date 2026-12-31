@@ -1,0 +1,9 @@
+# A signal goes to all the audio outputs
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+signal Sample { default: 0.0 domain: PlatformAudioDomain }
+
+AudioIn[0] * 0.5 >> Sample;
+Sample >> AudioOut;

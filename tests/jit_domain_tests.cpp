@@ -930,9 +930,7 @@ TEST(JITAudioTest, ChannelExpression) {
 }
 
 // AudioIn >> AudioOut copies every channel
-// Disabled, compiler bug: one read without a channel is generated, and the output
-// is garbage.
-TEST(JITAudioTest, DISABLED_WholeArrays) {
+TEST(JITAudioTest, WholeArrays) {
   AudioDevice::run("audio_whole_arrays.stride", 2);
   if (HasFatalFailure()) {
     return;
@@ -943,6 +941,43 @@ TEST(JITAudioTest, DISABLED_WholeArrays) {
     const auto &out = AudioDevice::outputs[size_t(f)];
     ASSERT_DOUBLE_EQ(out[0], left) << "frame " << f;
     ASSERT_DOUBLE_EQ(out[1], right) << "frame " << f;
+  }
+}
+
+// A single value goes to every output: a call's, an expression's, a signal's
+TEST(JITAudioTest, OneValueToEveryOutput) {
+  for (const char *fixture : {"audio_call_to_outputs.stride",
+                              "audio_expression_to_outputs.stride",
+                              "audio_signal_to_outputs.stride"}) {
+    SCOPED_TRACE(fixture);
+    AudioDevice::run(fixture, 2);
+    if (HasFatalFailure()) {
+      return;
+    }
+    for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+      const double half = AudioDevice::input(0, f) * 0.5;
+      const auto &out = AudioDevice::outputs[size_t(f)];
+      ASSERT_DOUBLE_EQ(out[0], half) << "frame " << f;
+      ASSERT_DOUBLE_EQ(out[1], half) << "frame " << f;
+    }
+  }
+}
+
+// Every input goes through its own call of a module that takes one value. The
+// same with signal arrays.
+TEST(JITAudioTest, WholeArraysThroughCalls) {
+  for (const char *fixture : {"audio_arrays_through_calls.stride",
+                              "audio_signal_arrays_through_calls.stride"}) {
+    SCOPED_TRACE(fixture);
+    AudioDevice::run(fixture, 2);
+    if (HasFatalFailure()) {
+      return;
+    }
+    for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+      const auto &out = AudioDevice::outputs[size_t(f)];
+      ASSERT_DOUBLE_EQ(out[0], AudioDevice::input(0, f) * 0.5) << "frame " << f;
+      ASSERT_DOUBLE_EQ(out[1], AudioDevice::input(1, f) * 0.5) << "frame " << f;
+    }
   }
 }
 
@@ -963,9 +998,7 @@ TEST(JITAudioTest, DISABLED_ChannelLists) {
 }
 
 // A module takes AudioIn and gives AudioOut as arrays
-// Disabled, compiler bug: as in WholeArrays, the read and the write are
-// generated without a channel.
-TEST(JITAudioTest, DISABLED_ArraysThroughModule) {
+TEST(JITAudioTest, ArraysThroughModule) {
   AudioDevice::run("audio_arrays_through_module.stride", 2);
   if (HasFatalFailure()) {
     return;

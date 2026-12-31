@@ -1,0 +1,23 @@
+# Each element of an array goes through its own call
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+module Half {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+    ]
+    streams: [ Input * 0.5 >> Output; ]
+}
+
+signal Inputs[2] { default: 0.0 domain: PlatformAudioDomain }
+signal Outputs[2] { default: 0.0 domain: PlatformAudioDomain }
+
+AudioIn >> Inputs;
+Inputs >> Half() >> Outputs;
+Outputs >> AudioOut;
