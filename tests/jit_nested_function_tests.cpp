@@ -1013,3 +1013,42 @@ TEST(JITNestedFunctionTest, SameNamedReactionsInDifferentModules) {
   EXPECT_DOUBLE_EQ(*outA, 6.0);
   EXPECT_DOUBLE_EQ(*outB, 15.0);
 }
+
+TEST(JITNestedFunctionTest, CallsInsideStreamMembers) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "nested_calls.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+  auto real = [&](const char *name) {
+    return strenv
+        .getStateVar<double>(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-1.0);
+  };
+  auto integer = [&](const char *name) {
+    return strenv.getStateVar(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-1);
+  };
+
+  const int wrapped[] = {1, 2, 3, 1, 2};
+  for (int tick = 0; tick < 5; ++tick) {
+    strenv.invoke("RootDomain_process", args);
+    EXPECT_DOUBLE_EQ(real("InExpression"), 9.0);
+    EXPECT_DOUBLE_EQ(real("InList"), 7.0);
+    EXPECT_DOUBLE_EQ(real("InProperty"), 30.0);
+    EXPECT_DOUBLE_EQ(real("InNestedProperty"), 60.0);
+    EXPECT_DOUBLE_EQ(real("InModule"), 3.5);
+    // The call keeps its state between ticks
+    EXPECT_EQ(integer("Counted"), 10 * (tick + 1));
+    EXPECT_EQ(integer("SensorRead"), 6);
+    EXPECT_DOUBLE_EQ(real("AfterInstruction"), 3.0);
+    EXPECT_EQ(integer("AfterExternal"), 10);
+    EXPECT_DOUBLE_EQ(real("WholeArray"), 4.0);
+    EXPECT_DOUBLE_EQ(real("WholeArrayChained"), 2.0);
+    EXPECT_EQ(integer("Wrapped"), wrapped[tick]) << "tick " << tick;
+  }
+}

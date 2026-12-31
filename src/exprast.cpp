@@ -5,6 +5,7 @@
 #include "llvm/IR/IRBuilder.h"
 
 #include "stride/parser/ast.h"
+#include "stride/utils/logger.h"
 
 using namespace strd;
 
@@ -29,6 +30,16 @@ std::string ExprAST::locationText() const {
     text += ":" + std::to_string(m_column);
   }
   return text;
+}
+
+std::pair<llvm::Value *, std::optional<llvm::Type *>>
+UnsupportedExprAST::codegen(StrideCompiler &state) {
+  LOG_ERROR() << locationText() << ": can't generate code for " << m_source
+              << std::endl;
+  ++state.compileErrors;
+  // A value, so that what uses it still generates; the module is discarded
+  llvm::Type *type = state.realType();
+  return {llvm::PoisonValue::get(type), type};
 }
 
 std::pair<llvm::Value *, std::optional<llvm::Type *>>

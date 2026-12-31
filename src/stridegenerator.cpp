@@ -2185,9 +2185,7 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
             std::make_unique<IntExprAST>(static_cast<int32_t>(-1)));
         setTypeCastMetadata(node, V.get());
       } else {
-        LOG_ERROR() << "Unsupported unary expression type: "
-                    << expr->getExpressionTypeString() << std::endl;
-        return nullptr;
+        V = std::make_unique<UnsupportedExprAST>(node->toText());
       }
     } else {
       auto l = createExpr(expr->getLeft());
@@ -2202,12 +2200,15 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
       } else if (expr->getExpressionType() == ExpressionNode::Subtract) {
         op = '-';
       } else {
-        assert(0 == 1);
-        return nullptr;
+        op = 0;
       }
 
-      V = std::make_unique<BinaryExprAST>(op, std::move(l), std::move(r));
-      setTypeCastMetadata(node, V.get());
+      if (op) {
+        V = std::make_unique<BinaryExprAST>(op, std::move(l), std::move(r));
+        setTypeCastMetadata(node, V.get());
+      } else {
+        V = std::make_unique<UnsupportedExprAST>(node->toText());
+      }
     }
   } else if (node->getNodeType() == AST::List) {
     V = std::make_unique<ListExprAST>(node->getChildren());
@@ -2221,9 +2222,7 @@ std::unique_ptr<ExprAST> StrideGenerator::createExpr(ASTNode node) {
                                           pp->getPropertyName());
     setTypeCastMetadata(node, V.get());
   } else {
-    LOG_ERROR() << node->getRelativeFilename() << ":" << node->getLine()
-                << ": can't generate code for " << node->toText() << std::endl;
-    return nullptr;
+    V = std::make_unique<UnsupportedExprAST>(node->toText());
   }
 
   if (V && node) {
@@ -3319,6 +3318,50 @@ bool StrideGenerator::processPreviousFunction(
   return true;
 }
 
+namespace {
+
+// A platformModule with several inputs takes a whole array of that size as
+// one value per input, as a list of its elements would pass it.
+void splitArrayInput(std::vector<std::unique_ptr<ExprAST>> &args,
+                     const ASTNode &input,
+                     const std::shared_ptr<DeclarationNode> &funcDecl,
+                     const ScopeStack &scope, const ASTNode &tree) {
+  if (args.size() != 1 || input->getNodeType() != AST::Entity || !funcDecl ||
+      funcDecl->getEntityType() != "platformModule") {
+    return;
+  }
+  auto inputs = funcDecl->getPropertyValue("inputs");
+  if (!inputs || inputs->getNodeType() != AST::List ||
+      inputs->getChildren().size() < 2) {
+    return;
+  }
+  const auto &types = inputs->getChildren();
+  for (const auto &type : types) {
+    if (!type || type->getNodeType() != AST::Entity) {
+      return; // Variadic: takes the array as it is
+    }
+  }
+  auto *whole = dynamic_cast<VariableExprAST *>(args[0].get());
+  auto decl = ASTQuery::findDeclarationForNode(input, scope, tree);
+  if (!whole || !decl ||
+      ASTQuery::getEntityDeclaredSize(decl, scope, tree) !=
+          static_cast<int>(types.size())) {
+    return;
+  }
+  std::vector<std::unique_ptr<ExprAST>> elements;
+  for (size_t i = 0; i < types.size(); ++i) {
+    auto element = std::make_unique<VariableExprAST>(
+        whole->getName(), std::vector<std::variant<size_t, std::string>>{i});
+    element->typecast = whole->typecast;
+    element->dataType = whole->dataType;
+    element->setLocationFrom(input);
+    elements.push_back(std::move(element));
+  }
+  args = std::move(elements);
+}
+
+} // namespace
+
 void StrideGenerator::collectInputArgs(
     FunctionArgs &args, CodeAnalysis::TypeTree *typeTree, StrideCompiler &state,
     std::vector<std::unique_ptr<ExprAST>> &exprs, ScopeStack &scope,
@@ -3521,6 +3564,7 @@ void StrideGenerator::collectInputArgs(
       if (exprs.size() > 0) {
         args.MainIn.args.emplace_back(std::move(exprs.back()));
         exprs.pop_back();
+        splitArrayInput(args.MainIn.args, input, funcDecl, scope, tree);
         auto prevTypes = CodeAnalysis::getOutputDataTypes(input, scope, tree);
         for (const auto &prevType : prevTypes) {
           auto typeName = ASTQuery::getNodeName(prevType);
@@ -4802,8 +4846,9 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
 
         func->setCompilerProperty("intermediateOutput", intermediateEntity);
 
-        args.MainOut.args.emplace_back(
-            std::make_unique<VariableExprAST>(intermediateName));
+        auto intermediate = std::make_unique<VariableExprAST>(intermediateName);
+        intermediate->isIntermediate = true;
+        args.MainOut.args.emplace_back(std::move(intermediate));
         args.MainOut.argTypes.push_back(outType);
 
         if (funcDecl->getEntityType() == "platformModule") {
@@ -5040,6 +5085,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
               std::move(args.MainIn.args),
               std::vector<std::unique_ptr<ExprAST>>{},
               std::vector<std::unique_ptr<ExprAST>>{});
+          newCall->OutArgsDataType = std::move(args.MainOut.argTypes);
           // Leading data types of the inputs. A variadic entry ends them.
           if (auto inputs = funcDecl->getPropertyValue("inputs")) {
             for (const auto &input : inputs->getChildren()) {

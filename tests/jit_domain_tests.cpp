@@ -798,3 +798,48 @@ TEST(JITDomainTest, NodeMapKeepsInsertionOrder) {
 }
 
 } // namespace
+
+TEST(JITDomainTest, MultidomainModuleReactionSharesState) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "multidomain_module_reaction.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto *gate = strenv.getGlobal<bool>("Gate");
+  auto *values = strenv.getGlobal<double>("Values");
+  auto *count = strenv.getGlobal<int32_t>("Count");
+  auto *followed = strenv.getGlobal<double>("Followed");
+  ASSERT_NE(gate, nullptr);
+  ASSERT_NE(values, nullptr);
+  ASSERT_NE(count, nullptr);
+  ASSERT_NE(followed, nullptr);
+
+  auto function = [&](const char *name) {
+    auto symbol = strenv.getFunction(name);
+    EXPECT_TRUE((bool)symbol) << name;
+    return symbol->toPtr<void (*)()>();
+  };
+  function("ControlDomain_init")();
+  function("AudioDomain_init")();
+  auto *controlTick = function("ControlDomain_process");
+  auto *audioTick = function("AudioDomain_process");
+
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 0);
+  EXPECT_DOUBLE_EQ(*followed, 1.0);
+
+  *gate = true;
+  values[0] = 3.0;
+  controlTick();
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 20);
+  EXPECT_DOUBLE_EQ(*followed, 100.0);
+
+  *gate = false;
+  values[0] = 0.5;
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 20);
+  EXPECT_DOUBLE_EQ(*followed, 0.5);
+}

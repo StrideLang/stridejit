@@ -87,6 +87,10 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
     if (!defaultNode) {
       defaultNode = decl->getPropertyValue("value");
     }
+    if (!defaultNode && decl->getEntityType() == "trigger") {
+      // A trigger has no default to write: it is off until something fires it
+      defaultNode = std::make_shared<ValueNode>(false, __FILE__, __LINE__);
+    }
     if (defaultNode) {
       if (decl->getNodeType() == AST::Declaration) {
         llvm::Type *type = state.getLLVMType(decl);
@@ -2106,6 +2110,14 @@ void processArgGroup(
       assert(list);
       for (const auto &expr : list->elements()) {
         auto [val, elemType] = expr->codegen(state);
+        if (!val) {
+          LOG_ERROR() << expr->locationText()
+                      << ": an element of the list passed to "
+                      << std::string(CalleeF->getName())
+                      << " produced no value" << std::endl;
+          ++state.compileErrors; // the call can't be built
+          return;
+        }
         if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr.get())) {
           auto indeces = varExpr->getIndices();
           if (!indeces.empty() && val->getType()->isPointerTy()) {
@@ -2516,6 +2528,30 @@ void strd::reportStringResultBound(StrideCompiler &state,
   }
 }
 
+// Creates the variable that carries the result of a call to the next call of
+// its stream. Modules get theirs from processArgGroup, which passes its
+// address; instructions and external calls store their result in it.
+void createIntermediate(StrideCompiler &state,
+                        const std::vector<std::unique_ptr<ExprAST>> &outArgs,
+                        const std::vector<llvm::Type *> &outTypes) {
+  auto *variable =
+      outArgs.empty() ? nullptr
+                      : dynamic_cast<VariableExprAST *>(outArgs[0].get());
+  if (!variable || !variable->isIntermediate ||
+      state.NamedValues.count(variable->getName()) > 0 ||
+      state.globalExists(variable->getName())) {
+    return;
+  }
+  llvm::Type *type =
+      !outTypes.empty() && outTypes[0] && !outTypes[0]->isVoidTy()
+          ? outTypes[0]
+          : state.realType();
+  llvm::AllocaInst *storage = state.CreateEntryBlockAlloca(
+      state.Builder->GetInsertBlock()->getParent(), variable->getName(), type);
+  state.Builder->CreateStore(llvm::Constant::getNullValue(type), storage);
+  state.NamedValues[variable->getName()] = {storage, type};
+}
+
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 CallExprAST::codegen(StrideCompiler &state) {
   // Look up the name in the global module table.
@@ -2541,6 +2577,8 @@ CallExprAST::codegen(StrideCompiler &state) {
   if (callType != CallableType::External) {
     processArgGroup(state, OutArgs, CalleeF, CallArgs, true, &tempOuts,
                     &OutArgsDataType);
+  } else {
+    createIntermediate(state, OutArgs, OutArgsDataType);
   }
 
   auto protoIt = state.FunctionProtos.find(Callee);
@@ -2710,6 +2748,10 @@ CallExprAST::codegen(StrideCompiler &state) {
         for (size_t k = 0; k < numVarArgs; ++k) {
           size_t argIdx = prefixCount + k;
           auto [argVal, argType] = InArgs[argIdx]->codegen(state);
+          if (!argVal) {
+            ++state.compileErrors; // the call can't be built
+            return {nullptr, std::nullopt};
+          }
           llvm::Type *valType =
               (argType.has_value() && argType.value() &&
                !argType.value()->isVoidTy())
@@ -2805,6 +2847,10 @@ CallExprAST::codegen(StrideCompiler &state) {
         for (size_t k = 0; k < numVarArgs; ++k) {
           size_t argIdx = prefixCount + k;
           auto [argVal, argType] = InArgs[argIdx]->codegen(state);
+          if (!argVal) {
+            ++state.compileErrors; // the call can't be built
+            return {nullptr, std::nullopt};
+          }
           llvm::Type *valType =
               (argType.has_value() && argType.value() &&
                !argType.value()->isVoidTy())
@@ -3115,6 +3161,10 @@ CallExprAST::codegen(StrideCompiler &state) {
   if (callType == CallableType::External) {
     if (!call->getType()->isVoidTy() && !statusReturned && OutArgs.size() > 0) {
       auto [outVal, outType] = OutArgs[0]->codegen(state);
+      if (!outVal) {
+        ++state.compileErrors; // the result has nowhere to go
+        return {nullptr, std::nullopt};
+      }
       llvm::Value *result = call;
       auto *outVar = dynamic_cast<VariableExprAST *>(OutArgs[0].get());
       if (outType.has_value() && outType.value()) {
@@ -3207,11 +3257,15 @@ LLVMCommandAST::substituteTokens(const std::string &processingTemplate,
 
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 LLVMCommandAST::codegen(StrideCompiler &state) {
+  createIntermediate(state, OutArgs, OutArgsDataType);
   std::vector<std::pair<llvm::Value *, std::optional<llvm::Type *>>> CallArgs;
 
   auto processArg = [&](ExprAST *expr, llvm::Value *val,
                         std::optional<llvm::Type *> elemType)
       -> std::pair<llvm::Value *, std::optional<llvm::Type *>> {
+    if (!val) {
+      return {nullptr, std::nullopt};
+    }
     if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr)) {
       auto indeces = varExpr->getIndices();
       if (!indeces.empty() && val->getType()->isPointerTy()) {

@@ -98,6 +98,21 @@ public:
   bool startsStream{false};
 };
 
+// Stands for source that no code can be generated for. Generating it reports
+// the source and fails the compilation, so whoever holds the expression needs
+// no check of its own.
+class UnsupportedExprAST : public ExprAST {
+public:
+  explicit UnsupportedExprAST(std::string source)
+      : m_source(std::move(source)) {}
+
+  std::pair<llvm::Value *, std::optional<llvm::Type *>>
+  codegen(StrideCompiler &state) override;
+
+private:
+  std::string m_source;
+};
+
 class StringExprAST : public ExprAST {
 public:
   explicit StringExprAST(std::string val) : Val(std::move(val)) {}

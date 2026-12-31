@@ -235,6 +235,8 @@ public:
   std::vector<std::unique_ptr<ExprAST>> OutArgs;
   std::vector<std::unique_ptr<ExprAST>> ExternalArgs;
   std::vector<std::unique_ptr<ExprAST>> PortPropArgs;
+  // Type of the output, for an intermediate the call has to create
+  std::vector<llvm::Type *> OutArgsDataType;
   // Data types of the platformModule inputs, e.g. "Int". Arguments are
   // converted to them before substitution in the command.
   std::vector<std::string> InArgDataTypes;

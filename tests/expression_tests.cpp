@@ -2,12 +2,16 @@
 
 #include "stride/parser/entitynode.h"
 #include "stride/parser/expressionnode.h"
+#include "stride/parser/functionnode.h"
+#include "stride/parser/listnode.h"
 #include "stride/parser/valuenode.h"
 #include "stride/stridejit/binaryexprast.hpp"
 #include "stride/stridejit/exprast.hpp"
+#include "stride/stridejit/listexprast.hpp"
 #include "stride/stridejit/numberexprast.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/stridejit/strideenvironment.hpp"
+#include "stride/stridejit/stridegenerator.hpp"
 
 #include "llvm/IR/Constants.h"
 #include "llvm/IR/DerivedTypes.h"
@@ -44,6 +48,45 @@ TEST(VariableExprASTTest, VariableNotFound) {
 
   // When variable doesn't exist, should return nullptr
   EXPECT_EQ(result, nullptr);
+}
+
+// Source without a code path fails the compilation wherever it is nested, and
+// leaves no null expression for the code around it to use
+TEST(UnsupportedExprASTTest, FailsTheCompilation) {
+  auto call = [] {
+    return std::make_shared<strd::FunctionNode>("Unsupported", nullptr,
+                                                "test.stride", 7);
+  };
+  auto one = [] { return std::make_shared<strd::ValueNode>(1.0, "", 7); };
+
+  strd::ASTNode expression = std::make_shared<strd::ExpressionNode>(
+      strd::ExpressionNode::Add, one(), call(), "test.stride", 7);
+  auto list = std::make_shared<strd::ListNode>(one(), "test.stride", 7);
+  list->addChild(call());
+
+  for (const strd::ASTNode &node :
+       {strd::ASTNode(call()), expression, strd::ASTNode(list)}) {
+    strd::StrideCompiler state;
+    auto *type = llvm::FunctionType::get(
+        llvm::Type::getVoidTy(*state.TheContext), false);
+    auto *function =
+        llvm::Function::Create(type, llvm::Function::ExternalLinkage, "test",
+                               state.TheModule.get());
+    state.Builder->SetInsertPoint(
+        llvm::BasicBlock::Create(*state.TheContext, "entry", function));
+
+    auto expr = strd::StrideGenerator::createExpr(node);
+    ASSERT_NE(expr, nullptr);
+    if (auto *members = dynamic_cast<strd::ListExprAST *>(expr.get())) {
+      for (const auto &member : members->elements()) {
+        ASSERT_NE(member, nullptr);
+        member->codegen(state);
+      }
+    } else {
+      expr->codegen(state);
+    }
+    EXPECT_EQ(state.compileErrors, 1u) << node->toText();
+  }
 }
 
 TEST(VariableExprASTTest, MultipleVariables) {

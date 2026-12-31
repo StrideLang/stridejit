@@ -1,0 +1,135 @@
+# Calls and platform reads inside expressions, lists and properties, and calls
+# whose result goes straight into the next call of the stream
+
+_domainDefinition RootDomain { framework: _DesktopFramework rate: none }
+
+platformModule AddLocal {
+    inputs: [Real, Real]
+    outputs: [Real]
+    processing: "%%outtokens:0%% = llvm::fadd %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+platformModule SubtractLocal {
+    inputs: [Real, Real]
+    outputs: [Real]
+    processing: "%%outtokens:0%% = llvm::fsub %%intokens:0%%, %%intokens:1%%"
+    inherits: [_Signal]
+}
+
+platformModule AbsLocal {
+    inputs: [Int]
+    outputs: [Int]
+    processing: "@abs"
+    inherits: [_Signal]
+}
+
+# Reading Sensor[N] calls abs(N), so it reads N
+platformEntity _LocalSensor {
+    typeName: "_localSensor"
+    inputs: [Int]
+    outputs: [Int]
+    processing: "@abs"
+    domain: RootDomain
+    inherits: [_Signal]
+}
+
+_localSensor Sensor[4] { domain: RootDomain }
+
+module Three {
+    ports: [ mainOutputPort OutPort { entity: Output } ]
+    entities: [ signal Output { type: Real } ]
+    streams: [ 3.0 >> Output; ]
+}
+
+module Half {
+    ports: [
+        mainInputPort InPort { entity: Input }
+        mainOutputPort OutPort { entity: Output }
+    ]
+    entities: [ signal Input { type: Real } signal Output { type: Real } ]
+    streams: [ Input * 0.5 >> Output; ]
+}
+
+module Twice {
+    ports: [
+        mainInputPort InPort { entity: Input }
+        mainOutputPort OutPort { entity: Output }
+    ]
+    entities: [ signal Input { type: Int } signal Output { type: Int } ]
+    streams: [ Input * 2 >> Output; ]
+}
+
+module Ten {
+    ports: [
+        propertyInputPort ByPort { name: "by" entity: By }
+        mainOutputPort OutPort { entity: Output }
+    ]
+    entities: [ signal By { type: Real } signal Output { type: Real } ]
+    streams: [ By * 10.0 >> Output; ]
+}
+
+module Count {
+    ports: [ mainOutputPort OutPort { entity: Output } ]
+    entities: [
+        signal Total { type: Int default: 0 }
+        signal Output { type: Int }
+    ]
+    streams: [ Total + 1 >> Total; Total >> Output; ]
+}
+
+module InsideModule {
+    ports: [ mainOutputPort OutPort { entity: Output } ]
+    entities: [ signal Output { type: Real } ]
+    streams: [ Three() + Half2() >> Output; ]
+}
+
+module Half2 {
+    ports: [ mainOutputPort OutPort { entity: Output } ]
+    entities: [ signal Output { type: Real } ]
+    streams: [ 0.5 >> Output; ]
+}
+
+# Counts 1, 2, 3 and starts over
+module Wrap {
+    ports: [ mainOutputPort OutPort { entity: Output } ]
+    entities: [
+        trigger Reset {}
+        signal Value { type: Int default: 1 reset: Reset }
+        signal Output { type: Int }
+    ]
+    streams: [
+        Value >> Output;
+        Value + 1 >> Value;
+        [Value, 3] >> Greater() >> Reset;
+    ]
+}
+
+signal Level { type: Real default: 4.0 }
+signal Pair[2] { type: Real default: [7.0, 3.0] }
+
+signal InExpression { type: Real }
+signal InList { type: Real }
+signal InProperty { type: Real }
+signal InNestedProperty { type: Real }
+signal InModule { type: Real }
+signal Counted { type: Int }
+signal SensorRead { type: Int }
+signal AfterInstruction { type: Real }
+signal AfterExternal { type: Int }
+signal WholeArray { type: Real }
+signal WholeArrayChained { type: Real }
+signal Wrapped { type: Int }
+
+Three() * 2.0 + Three() >> InExpression;
+[Three(), Level] >> AddLocal() >> InList;
+Ten(by: Three()) >> InProperty;
+Ten(by: Ten(by: 0.5) + 1.0) >> InNestedProperty;
+InsideModule() >> InModule;
+Count() * 10 >> Counted;
+Sensor[3] * 2 >> SensorRead;
+[Level, 2.0] >> AddLocal() >> Half() >> AfterInstruction;
+-5 >> AbsLocal() >> Twice() >> AfterExternal;
+Pair >> SubtractLocal() >> WholeArray;
+Pair >> SubtractLocal() >> Half() >> WholeArrayChained;
+Wrap() >> Wrapped;
