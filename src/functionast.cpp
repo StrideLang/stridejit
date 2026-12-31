@@ -479,14 +479,20 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
 
       if (state.currentFunctionStateInfo &&
           state.currentFunctionStateInfo->structType) {
+        // All of them before any reset, whose switch may be one of them
+        for (const auto &[varName, idx] :
+             state.currentFunctionStateInfo->varIndices) {
+          state.NamedValues[varName] = {
+              state.Builder->CreateStructGEP(
+                  state.currentFunctionStateInfo->structType,
+                  state.currentFunctionStatePtr, idx, varName + "_ptr"),
+              state.currentFunctionStateInfo->structType->getElementType(idx)};
+        }
         for (const auto &[varName, idx] :
              state.currentFunctionStateInfo->varIndices) {
           llvm::Type *elemTy =
               state.currentFunctionStateInfo->structType->getElementType(idx);
-          llvm::Value *fieldPtr = state.Builder->CreateStructGEP(
-              state.currentFunctionStateInfo->structType,
-              state.currentFunctionStatePtr, idx, varName + "_ptr");
-          state.NamedValues[varName] = {fieldPtr, elemTy};
+          llvm::Value *fieldPtr = state.NamedValues[varName].first;
           if (callType == CallableType::DomainFunction) {
             if (varName == StrideCompiler::statusName(searchName)) {
               state.statusPtr = fieldPtr;

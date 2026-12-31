@@ -1,0 +1,18 @@
+# A module that takes one value is called for each audio channel
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+module Double {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+    ]
+    streams: [ Input * 2.0 >> Output; ]
+}
+
+AudioIn >> Double() >> AudioOut;

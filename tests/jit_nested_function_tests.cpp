@@ -1119,12 +1119,38 @@ TEST(JITNestedFunctionTest, ModuleCallInList) {
 }
 
 // A list given to a single-value property makes one call per member
-// Disabled, compiler bug: "can't generate code for Source(...)" is logged, but
-// compiling succeeds and the outputs stay 0.
-TEST(JITNestedFunctionTest, DISABLED_PropertyListExpansion) {
+TEST(JITNestedFunctionTest, PropertyListExpansion) {
   RootProgram program("module_property_list_expansion.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({}, 2), (std::vector<double>{3, 5}));
+}
+
+// A call per element of an array, each with its own element of the output
+TEST(JITNestedFunctionTest, ModulePerArrayElement) {
+  RootProgram program("module_per_array_element.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({3, 5}, 2), (std::vector<double>{6, 10}));
+}
+
+// Lists of variables, whole arrays and expressions fill an array, and are read
+// before it is written
+TEST(JITNestedFunctionTest, ListToArray) {
+  RootProgram program("list_to_array.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({3, 5}, 8),
+            (std::vector<double>{5, 3, 3, 5, 9, 7, 3.5, 2}));
+}
+
+// A trigger and a switch reset a module's state, whatever its entities are
+// called and without a declared type
+TEST(JITNestedFunctionTest, ModuleResetSwitch) {
+  RootProgram program("module_reset_switch.stride");
+  ASSERT_TRUE(program.compiled);
+  for (int i = 0; i < 7; ++i) {
+    const double expected = 1 + i % 3;
+    EXPECT_EQ(program.tick({}, 2), (std::vector<double>{expected, expected}))
+        << "tick " << i;
+  }
 }
 
 // A comparison feeds a module's trigger input
@@ -1177,9 +1203,7 @@ TEST(JITNestedFunctionTest, ReactionPortRate) {
 }
 
 // The same, with a port name the module doesn't have
-// Disabled, compiler bug: compiling fails ("Unknown port property name:
-// ScaledPort_rate"). The rate is only found under the module's port name.
-TEST(JITNestedFunctionTest, DISABLED_ReactionPortRateOwnName) {
+TEST(JITNestedFunctionTest, ReactionPortRateOwnName) {
   RootProgram program("reaction_port_rate_own_name.stride");
   ASSERT_TRUE(program.compiled);
   EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{10}));

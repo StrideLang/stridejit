@@ -1,0 +1,27 @@
+# Lists of variables written to arrays
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In[2] { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[8] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+signal Swapped[2] { domain: RootDomain type: Real }
+signal Joined[3] { domain: RootDomain type: Real }
+signal Whole { domain: RootDomain type: Int default: 7 }
+signal Mixed[3] { domain: RootDomain type: Real }
+
+In >> Swapped;
+[Swapped[1], Swapped[0]] >> Swapped;
+[In, 9.0] >> Joined;
+[Whole, In[0] + 0.5, 2.0] >> Mixed;
+
+Swapped[0] >> Out[0];
+Swapped[1] >> Out[1];
+Joined[0] >> Out[2];
+Joined[1] >> Out[3];
+Joined[2] >> Out[4];
+Mixed[0] >> Out[5];
+Mixed[1] >> Out[6];
+Mixed[2] >> Out[7];
