@@ -46,6 +46,14 @@ enum {
 
 typedef void (*StrideDomainFunction)(void *state);
 
+/* A value the program gives one of a domain's runtime settings
+   (domainSettings): the runtime hands it to the domain's driver
+   (configure) before the domain first starts. */
+typedef struct StrideDomainSetting {
+  const char *name; /* the resourceConfiguration's, such as "_AudioBufferSize" */
+  double value;
+} StrideDomainSetting;
+
 typedef struct StrideDomainInfo {
   const char *name;
   const char *parent; /* parentDomain, NULL at the top */
@@ -75,6 +83,10 @@ typedef struct StrideDomainInfo {
      rate is a runtime setting. */
   const char *rate_setting;
   double *rate_variable;
+  /* The values domainSettings give the domain's runtime settings, including
+     those of subdomains its process runs; NULL and 0 when there are none. */
+  const StrideDomainSetting *settings;
+  uint32_t setting_count;
 } StrideDomainInfo;
 
 #ifdef __cplusplus

@@ -232,6 +232,7 @@ if (STRIDEJIT_BUILD_TESTING)
     include/stride/testing/testspec.hpp
     include/stride/testing/memorytracker.hpp
     include/stride/testing/perfanalyzer.hpp
+    include/stride/testing/floatmode.hpp
     include/stride/testing/dynamicloader.hpp
     include/stride/testing/specextractor.hpp
     include/stride/testing/functiontestrunner.hpp

@@ -1,10 +1,14 @@
+#include <algorithm>
 #include <filesystem>
+#include <optional>
 #include <fstream>
 #include <iostream>
 #include <string>
 #include <vector>
 
 #include "stride/stridejit/strideenvironment.hpp"
+#include "stride/utils/astquery.h"
+#include "stride/testing/floatmode.hpp"
 #include "stride/testing/functiontestrunner.hpp"
 #include "stride/testing/specextractor.hpp"
 #include "stride/testing/testreporter.hpp"
@@ -15,6 +19,41 @@
 namespace fs = std::filesystem;
 using namespace strd;
 using namespace strd::test;
+
+// The platform flag stridetest implements (floatmode.hpp), as the desktop
+// drivers do for the threads they run
+const char *const kFlushDenormalsFlag = "_FlushDenormals";
+
+// Whether the thread that runs the domain flushes subnormal numbers to zero.
+// The setting belongs to the resource that owns the thread, so it is looked up
+// in the domain, then in the domains it runs inside: the first that has
+// _FlushDenormals gives its value (a domainSettings' value, or the default).
+// A domain no thread resource runs, such as one only a host steps, has it off.
+bool domainFlushesDenormals(const ResourcePlan &plan,
+                            const std::string &domain) {
+  std::string name = domain;
+  for (size_t depth = 0; !name.empty() && depth <= plan.domains.size();
+       depth++) {
+    if (auto it = plan.runtimeSettings.find(name);
+        it != plan.runtimeSettings.end()) {
+      for (const auto &setting : it->second) {
+        if (setting.name == kFlushDenormalsFlag) {
+          return setting.value == 1.0;
+        }
+      }
+    }
+    auto decl = plan.domains.find(name);
+    if (decl == plan.domains.end() || !decl->second) {
+      return false;
+    }
+    auto parent = decl->second->getPropertyValue("parentDomain");
+    if (!parent || parent->getNodeType() == AST::None) {
+      return false;
+    }
+    name = ASTQuery::getNodeName(parent);
+  }
+  return false;
+}
 
 void printUsage(const char *progName) {
   std::cout << "Stride Unit Test Runner (stridetest)\n\n"
@@ -189,6 +228,10 @@ int main(int argc, char *argv[]) {
           continue;
         }
 
+        // Each test runs in its domain's floating-point mode, as the
+        // domain's driver would run it
+        const ResourcePlan plan = strenv.resourcePlan();
+
         strenv.initializeJIT();
         if (!strenv.compileInMemory()) {
           std::cerr << "Error compiling JIT in memory for: " << file << "\n";
@@ -303,6 +346,45 @@ int main(int argc, char *argv[]) {
                  }});
           }
 
+          // The settings a domainSettings gives the test, which stridetest
+          // applies as the target's driver would. Of the rest, those of the
+          // thread that runs the target apply
+          std::optional<bool> testFlush;
+          std::string unapplied;
+          if (auto settings = plan.testSettings.find(spec.testName);
+              settings != plan.testSettings.end()) {
+            for (const auto &[name, value] : settings->second.values) {
+              if (name == kFlushDenormalsFlag) {
+                testFlush = value == 1.0;
+              } else {
+                unapplied += (unapplied.empty() ? "" : ", ") + name;
+              }
+            }
+          }
+          if (!unapplied.empty()) {
+            TestRunResult res;
+            res.passed = false;
+            res.errorMessage = "stridetest cannot apply " + unapplied +
+                               " to a test. It applies: " + kFlushDenormalsFlag;
+            reporter.addResult(runSpec, res);
+            continue;
+          }
+          const bool flush =
+              testFlush ? *testFlush
+                        : domainFlushesDenormals(plan, spec.functionName);
+          if (flush && !canFlushDenormals()) {
+            TestRunResult res;
+            res.passed = false;
+            const std::string who =
+                testFlush ? std::string("The test's domainSettings")
+                          : "'" + spec.functionName + "'";
+            res.errorMessage =
+                who + " has " + kFlushDenormalsFlag + " on, which this processor cannot do";
+            reporter.addResult(runSpec, res);
+            continue;
+          }
+          const FloatMode ownMode = flushDenormals(flush);
+
           // Initialize domain state (runs onInit and <domain>_reset, which
           // populates reset-domain values such as multidomain module ports).
           std::string initName = spec.functionName + "_init";
@@ -333,6 +415,8 @@ int main(int argc, char *argv[]) {
           }
 
           auto res = runner.runTest(spec);
+          restoreFloatMode(ownMode);
+          res.flushDenormals = flush;
           reporter.addResult(runSpec, res);
         }
       }

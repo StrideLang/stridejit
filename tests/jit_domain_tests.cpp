@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -723,6 +724,51 @@ TEST(JITDomainTest, RuntimeRate) {
   timer->process(state.get());
   timer->process(state.get());
   EXPECT_NEAR(*out, std::sin(twoPi / 2000.0), 1e-9);
+}
+
+// domainSettings' values for runtime settings are in the domain table, for
+// the runtime to hand to the drivers before the domains start
+TEST(JITDomainTest, DomainSettingsInTable) {
+  strd::StrideEnvironment strenv;
+  strenv.registerHostFunction("__stride_audio_next_frame", &countAudioFrame);
+  ASSERT_TRUE(
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "domain_settings.stride"));
+  ASSERT_TRUE(strenv.emitDomainTable());
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 0;
+  const StrideDomainInfo *table = strenv.domainTable(&count);
+  ASSERT_NE(table, nullptr);
+  auto settingsOf = [&](const std::string &domain) {
+    std::map<std::string, double> values;
+    for (uint32_t i = 0; i < count; ++i) {
+      if (domain == table[i].name) {
+        for (uint32_t s = 0; s < table[i].setting_count; ++s) {
+          values[table[i].settings[s].name] = table[i].settings[s].value;
+        }
+      }
+    }
+    return values;
+  };
+
+  auto timer = settingsOf("DesktopTimerDomain");
+  ASSERT_EQ(timer.size(), 1u);
+  EXPECT_DOUBLE_EQ(timer["_TimerRate"], 250.0);
+
+  // DesktopAudioDomain has no entry: its block domain's driver runs it
+  auto block = settingsOf("DesktopAudioBlockDomain");
+  ASSERT_EQ(block.size(), 3u);
+  EXPECT_DOUBLE_EQ(block["_AudioBufferSize"], 512.0);
+  EXPECT_DOUBLE_EQ(block["_AudioNumOutputChannels"], 1.0);
+  EXPECT_DOUBLE_EQ(block["_FlushDenormals"], 1.0); // on
+
+  // A domain without domainSettings has none
+  for (uint32_t i = 0; i < count; ++i) {
+    const std::string name = table[i].name;
+    if (name != "DesktopTimerDomain" && name != "DesktopAudioBlockDomain") {
+      EXPECT_EQ(table[i].setting_count, 0u) << name;
+      EXPECT_EQ(table[i].settings, nullptr) << name;
+    }
+  }
 }
 
 // The same program gives the same module every time. Domain states used to be
