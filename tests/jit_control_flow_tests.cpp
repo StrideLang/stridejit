@@ -1754,35 +1754,108 @@ TEST(JITControlFlowTest, PreviousInInlineReaction) {
   auto statePtr = strenv.allocateSharedState("RootDomain");
   ASSERT_NE(statePtr.get(), nullptr);
   void *args[] = {statePtr.get()};
-  strenv.invoke("RootDomain_init", args);
-  // Only reactions use these two, so they are globals
-  auto *elements = strenv.getGlobal<int32_t>("Arr");
-  auto *twice = strenv.getGlobal<int32_t>("Twice");
-  ASSERT_NE(elements, nullptr);
-  ASSERT_NE(twice, nullptr);
   struct Tick {
     bool gate;
     int count, seen, x, element, twice;
   };
-  for (const Tick &tick : {Tick{false, 0, 0, 13, 0, 0},
-                           Tick{true, 1, 13, 23, 5, 1},
-                           Tick{true, 2, 23, 33, 10, 3},
-                           Tick{false, 2, 23, 43, 10, 3},
-                           Tick{true, 3, 43, 53, 15, 7}}) {
+  for (const Tick &tick : {Tick{false, 0, 0, 13, 1, 1},
+                           Tick{true, 1, 13, 23, 6, 3},
+                           Tick{true, 2, 23, 33, 11, 7},
+                           Tick{false, 2, 23, 43, 11, 7},
+                           Tick{true, 3, 43, 53, 16, 15}}) {
     strenv.setStateVar(statePtr.get(), "Gate", tick.gate, std::nullopt,
                        "RootDomain");
     strenv.invoke("RootDomain_process", args);
-    auto value = [&](const char *name) {
-      auto found = strenv.getStateVar<int32_t>(statePtr.get(), name,
-                                               std::nullopt, "RootDomain");
+    auto value = [&](const char *name, std::optional<int> index = std::nullopt) {
+      auto found = strenv.getStateVar<int32_t>(statePtr.get(), name, index,
+                                               "RootDomain");
       EXPECT_TRUE(found.has_value()) << name;
       return found.value_or(-1);
     };
     EXPECT_EQ(value("Count"), tick.count);
     EXPECT_EQ(value("Seen"), tick.seen);
     EXPECT_EQ(value("X"), tick.x);
-    EXPECT_EQ(elements[0], 0);
-    EXPECT_EQ(elements[1], tick.element);
-    EXPECT_EQ(*twice, tick.twice);
+    EXPECT_EQ(value("Arr", 0), 1);
+    EXPECT_EQ(value("Arr", 1), tick.element);
+    EXPECT_EQ(value("Twice"), tick.twice);
   }
+}
+
+// What only reactions use belongs to the domain they are called in: it starts
+// at its default, reset puts it back, and nested reactions reach it
+TEST(JITControlFlowTest, EntitiesOnlyReactionsUse) {
+  strd::Logger::startBuffering();
+  strd::StrideEnvironment strenv;
+  const bool generated =
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "reaction_entities.stride");
+  const std::string logs = strd::Logger::getBufferedOutput();
+  ASSERT_TRUE(generated) << logs;
+  ASSERT_TRUE(strenv.compileInMemory()) << logs;
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  auto integer = [&](const char *name, std::optional<int> index = std::nullopt) {
+    auto found = strenv.getStateVar<int32_t>(statePtr.get(), name, index,
+                                             "RootDomain");
+    EXPECT_TRUE(found.has_value()) << name;
+    return found.value_or(-1);
+  };
+  auto listed = [&](int index) {
+    return strenv
+        .getStateVar<double>(statePtr.get(), "Listed", index, "RootDomain")
+        .value_or(-1.0);
+  };
+  auto flag = [&]() {
+    return strenv
+        .getStateVar<bool>(statePtr.get(), "Flag", std::nullopt, "RootDomain")
+        .value_or(false);
+  };
+  auto tick = [&](bool gate, bool inner) {
+    strenv.setStateVar(statePtr.get(), "Gate", gate, std::nullopt,
+                       "RootDomain");
+    strenv.setStateVar(statePtr.get(), "Inner", inner, std::nullopt,
+                       "RootDomain");
+    strenv.invoke("RootDomain_process", args);
+  };
+  auto expect = [&](int outer, int inner, const char *when) {
+    SCOPED_TRACE(when);
+    EXPECT_EQ(integer("Single"), 1 + outer);
+    EXPECT_EQ(integer("Named"), 4 + outer);
+    EXPECT_EQ(integer("Nested"), 2 + inner);
+    EXPECT_EQ(integer("Elements", 0), 3);
+    EXPECT_EQ(integer("Elements", 1), 3 + inner);
+    EXPECT_EQ(integer("Elements", 2), 3);
+    EXPECT_DOUBLE_EQ(listed(0), 0.5);
+    EXPECT_DOUBLE_EQ(listed(1), 1.5 + outer);
+    EXPECT_EQ(flag(), outer == 0);
+  };
+
+  expect(0, 0, "start");
+  tick(false, true);
+  expect(0, 0, "outer off");
+  EXPECT_EQ(integer("Count"), 7);
+  tick(true, false);
+  expect(1, 0, "inner off");
+  EXPECT_EQ(integer("Count"), 7);
+  tick(true, true);
+  tick(true, true);
+  expect(3, 2, "both on");
+  EXPECT_EQ(integer("Count"), 9);
+  strenv.invoke("RootDomain_reset", args);
+  expect(0, 0, "reset");
+}
+
+TEST(JITControlFlowTest, GlobalsStartAtTheirDefaults) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "global_defaults.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto *level = strenv.getGlobal<double>("Level");
+  auto *steps = strenv.getGlobal<int32_t>("Steps");
+  ASSERT_NE(level, nullptr);
+  ASSERT_NE(steps, nullptr);
+  EXPECT_DOUBLE_EQ(*level, 0.25);
+  EXPECT_EQ(steps[0], 6);
+  EXPECT_EQ(steps[1], 6);
 }
