@@ -1,0 +1,18 @@
+# Lists of signals: one value to each, a swap, and a list between two members
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+signal X { default: 0.0 domain: PlatformAudioDomain }
+signal A { default: 0.0 domain: PlatformAudioDomain }
+signal B { default: 0.0 domain: PlatformAudioDomain }
+signal C { default: 0.0 domain: PlatformAudioDomain }
+signal D { default: 0.0 domain: PlatformAudioDomain }
+signal S[2] { default: 0.0 domain: PlatformAudioDomain }
+
+AudioIn[0] >> X;
+X >> [A, B];
+[A, B * 2.0] >> S >> [C, D];
+[C, D] >> [D, C];
+C >> AudioOut[0];
+D >> AudioOut[1];

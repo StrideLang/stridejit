@@ -982,8 +982,7 @@ TEST(JITAudioTest, WholeArraysThroughCalls) {
 }
 
 // Lists of audio channels on both sides of a stream
-// Disabled, compiler bug: nothing is reported, but the outputs stay 0.
-TEST(JITAudioTest, DISABLED_ChannelLists) {
+TEST(JITAudioTest, ChannelLists) {
   AudioDevice::run("audio_channel_lists.stride", 2);
   if (HasFatalFailure()) {
     return;
@@ -994,6 +993,55 @@ TEST(JITAudioTest, DISABLED_ChannelLists) {
     const auto &out = AudioDevice::outputs[size_t(f)];
     ASSERT_DOUBLE_EQ(out[0], right) << "frame " << f;
     ASSERT_DOUBLE_EQ(out[1], left) << "frame " << f;
+  }
+}
+
+// One value goes to each element of a list, signals are listed like channels,
+// and calls share out a list between them
+TEST(JITAudioTest, ValuesToLists) {
+  struct Case {
+    const char *fixture;
+    double (*first)(double left, double right);
+    double (*second)(double left, double right);
+  };
+  const Case cases[] = {
+      {"audio_expression_to_list.stride",
+       [](double left, double) { return left * 0.5; },
+       [](double left, double) { return left * 0.5; }},
+      {"audio_call_to_list.stride",
+       [](double left, double) { return left * 0.5; },
+       [](double left, double) { return left * 0.5; }},
+      {"audio_signal_lists.stride",
+       [](double left, double) { return left * 2.0; },
+       [](double left, double) { return left; }},
+      {"audio_calls_share_list.stride",
+       [](double left, double) { return left * 2.0; },
+       [](double, double right) { return right; }},
+  };
+  for (const auto &test : cases) {
+    SCOPED_TRACE(test.fixture);
+    AudioDevice::run(test.fixture, 2);
+    if (HasFatalFailure()) {
+      return;
+    }
+    for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+      const double left = AudioDevice::input(0, f);
+      const double right = AudioDevice::input(1, f);
+      const auto &out = AudioDevice::outputs[size_t(f)];
+      ASSERT_DOUBLE_EQ(out[0], test.first(left, right)) << "frame " << f;
+      ASSERT_DOUBLE_EQ(out[1], test.second(left, right)) << "frame " << f;
+    }
+  }
+}
+
+// A list that the values can't fill evenly is an error
+TEST(JITAudioTest, ListSizeMismatch) {
+  for (const char *fixture : {"audio_list_size_mismatch.stride",
+                              "audio_calls_list_size_mismatch.stride"}) {
+    strd::StrideEnvironment strenv;
+    EXPECT_FALSE(
+        strenv.generateIr(std::string(STRIDEJIT_TESTS_SOURCE_DIR) + fixture))
+        << fixture;
   }
 }
 

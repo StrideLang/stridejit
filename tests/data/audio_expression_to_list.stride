@@ -1,0 +1,6 @@
+# An expression's single value goes to each channel of a list
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+AudioIn[0] * 0.5 >> [AudioOut[0], AudioOut[1]];

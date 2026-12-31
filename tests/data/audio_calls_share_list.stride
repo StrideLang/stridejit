@@ -1,0 +1,25 @@
+# Each of two calls with two outputs takes two elements of the list
+use Desktop version 1.0
+
+resourceConfiguration _AudioNumInputChannels { name: "Input channels" type: Int default: 2 runtime: on }
+
+module Split {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain }
+        signal Output[2] { domain: OutputPort.domain }
+    ]
+    streams: [
+        Input >> Output[0];
+        Input * 2.0 >> Output[1];
+    ]
+}
+
+signal T[4] { default: 0.0 domain: PlatformAudioDomain }
+
+[AudioIn[0], AudioIn[1]] >> Split() >> [T[0], T[1], T[2], T[3]];
+T[1] >> AudioOut[0];
+T[2] >> AudioOut[1];
