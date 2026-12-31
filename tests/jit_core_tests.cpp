@@ -58,7 +58,7 @@ TEST(JITCoreTest, LLJITDirectExecution) {
       << llvm::toString(EntrySym.takeError());
 
 #if LLVM_VERSION_MAJOR >= 15
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *, double *)>();
 #else
   auto *Entry = reinterpret_cast<void (*)(double*, double*)>(static_cast<uintptr_t>(EntrySym->getAddress()));
 #endif

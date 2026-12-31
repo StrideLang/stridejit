@@ -49,6 +49,9 @@ std::string TestReporter::formatConsoleSummary() const {
 
         std::ostringstream meanStream;
         meanStream << std::fixed << std::setprecision(1) << r.result.perfMetrics.meanNs;
+        if (r.result.flushDenormals) {
+            meanStream << " ftz";
+        }
 
         std::ostringstream jitterStream;
         jitterStream << std::fixed << std::setprecision(2) << (r.result.perfMetrics.cv * 100.0) << "%";
@@ -66,6 +69,12 @@ std::string TestReporter::formatConsoleSummary() const {
         }
     }
 
+    if (std::any_of(m_reports.begin(), m_reports.end(), [](const TestCaseReport& r) {
+            return r.result.flushDenormals;
+        })) {
+        ss << "ftz: the test or its domain has _FlushDenormals on, so subnormal\n"
+              "     numbers were flushed to zero while the test ran.\n";
+    }
     ss << "================================================================================\n";
     ss << "Summary: " << passedTests() << " passed, " << failedTests() << " failed, "
        << totalTests() << " total.\n";
@@ -97,7 +106,7 @@ std::string TestReporter::generateJUnitXml(const std::string& suiteName) const {
     std::ostringstream ss;
     double totalTimeSec = 0.0;
     for (const auto& r : m_reports) {
-        totalTimeSec += (r.result.perfMetrics.meanNs * r.result.perfMetrics.iterations) / 1e9;
+        totalTimeSec += (r.result.perfMetrics.meanNs * r.result.perfMetrics.totalCalls()) / 1e9;
     }
 
     ss << "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
@@ -107,7 +116,7 @@ std::string TestReporter::generateJUnitXml(const std::string& suiteName) const {
        << std::fixed << std::setprecision(6) << totalTimeSec << "\">\n";
 
     for (const auto& r : m_reports) {
-        double testTimeSec = (r.result.perfMetrics.meanNs * r.result.perfMetrics.iterations) / 1e9;
+        double testTimeSec = (r.result.perfMetrics.meanNs * r.result.perfMetrics.totalCalls()) / 1e9;
         ss << "    <testcase name=\"" << escapeXml(r.spec.testName) << "\" classname=\""
            << escapeXml(r.spec.functionName.empty() ? suiteName : r.spec.functionName)
            << "\" time=\"" << std::fixed << std::setprecision(6) << testTimeSec << "\">\n";

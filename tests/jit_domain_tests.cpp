@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -725,6 +726,51 @@ TEST(JITDomainTest, RuntimeRate) {
   EXPECT_NEAR(*out, std::sin(twoPi / 2000.0), 1e-9);
 }
 
+// domainSettings' values for runtime settings are in the domain table, for
+// the runtime to hand to the drivers before the domains start
+TEST(JITDomainTest, DomainSettingsInTable) {
+  strd::StrideEnvironment strenv;
+  strenv.registerHostFunction("__stride_audio_next_frame", &countAudioFrame);
+  ASSERT_TRUE(
+      strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "domain_settings.stride"));
+  ASSERT_TRUE(strenv.emitDomainTable());
+  ASSERT_TRUE(strenv.compileInMemory());
+  uint32_t count = 0;
+  const StrideDomainInfo *table = strenv.domainTable(&count);
+  ASSERT_NE(table, nullptr);
+  auto settingsOf = [&](const std::string &domain) {
+    std::map<std::string, double> values;
+    for (uint32_t i = 0; i < count; ++i) {
+      if (domain == table[i].name) {
+        for (uint32_t s = 0; s < table[i].setting_count; ++s) {
+          values[table[i].settings[s].name] = table[i].settings[s].value;
+        }
+      }
+    }
+    return values;
+  };
+
+  auto timer = settingsOf("DesktopTimerDomain");
+  ASSERT_EQ(timer.size(), 1u);
+  EXPECT_DOUBLE_EQ(timer["_TimerRate"], 250.0);
+
+  // DesktopAudioDomain has no entry: its block domain's driver runs it
+  auto block = settingsOf("DesktopAudioBlockDomain");
+  ASSERT_EQ(block.size(), 3u);
+  EXPECT_DOUBLE_EQ(block["_AudioBufferSize"], 512.0);
+  EXPECT_DOUBLE_EQ(block["_AudioNumOutputChannels"], 1.0);
+  EXPECT_DOUBLE_EQ(block["_FlushDenormals"], 1.0); // on
+
+  // A domain without domainSettings has none
+  for (uint32_t i = 0; i < count; ++i) {
+    const std::string name = table[i].name;
+    if (name != "DesktopTimerDomain" && name != "DesktopAudioBlockDomain") {
+      EXPECT_EQ(table[i].setting_count, 0u) << name;
+      EXPECT_EQ(table[i].settings, nullptr) << name;
+    }
+  }
+}
+
 // The same program gives the same module every time. Domain states used to be
 // laid out in the order of their nodes' addresses, so two builds of one
 // program gave different firmware.
@@ -982,3 +1028,48 @@ TEST(JITAudioTest, DISABLED_ModuleStateReset) {
 }
 
 } // namespace
+
+TEST(JITDomainTest, MultidomainModuleReactionSharesState) {
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "multidomain_module_reaction.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto *gate = strenv.getGlobal<bool>("Gate");
+  auto *values = strenv.getGlobal<double>("Values");
+  auto *count = strenv.getGlobal<int32_t>("Count");
+  auto *followed = strenv.getGlobal<double>("Followed");
+  ASSERT_NE(gate, nullptr);
+  ASSERT_NE(values, nullptr);
+  ASSERT_NE(count, nullptr);
+  ASSERT_NE(followed, nullptr);
+
+  auto function = [&](const char *name) {
+    auto symbol = strenv.getFunction(name);
+    EXPECT_TRUE((bool)symbol) << name;
+    return symbol->toPtr<void (*)()>();
+  };
+  function("ControlDomain_init")();
+  function("AudioDomain_init")();
+  auto *controlTick = function("ControlDomain_process");
+  auto *audioTick = function("AudioDomain_process");
+
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 0);
+  EXPECT_DOUBLE_EQ(*followed, 1.0);
+
+  *gate = true;
+  values[0] = 3.0;
+  controlTick();
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 20);
+  EXPECT_DOUBLE_EQ(*followed, 100.0);
+
+  *gate = false;
+  values[0] = 0.5;
+  controlTick();
+  audioTick();
+  EXPECT_EQ(*count, 20);
+  EXPECT_DOUBLE_EQ(*followed, 0.5);
+}

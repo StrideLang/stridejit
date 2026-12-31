@@ -144,3 +144,155 @@ TEST(StridecTest, StandaloneFunctionLibraryWithFlag) {
 
   std::filesystem::remove_all(tempDir);
 }
+
+namespace {
+
+template <typename Fn>
+Fn *hostFunction(strd::StrideEnvironment &env, const std::string &header,
+                 const std::string &name) {
+  // The symbol the header's inline function calls
+  const std::string marker = "extern int32_t " + name + "__";
+  const size_t start = header.find(marker);
+  if (start == std::string::npos) {
+    return nullptr;
+  }
+  const size_t symbol = start + std::string("extern int32_t ").size();
+  auto found = env.getFunction(
+      header.substr(symbol, header.find('(', symbol) - symbol));
+  if (!found) {
+    llvm::consumeError(found.takeError());
+    return nullptr;
+  }
+#if LLVM_VERSION_MAJOR >= 15
+  return found->toPtr<Fn *>();
+#else
+  return reinterpret_cast<Fn *>(found->getAddress());
+#endif
+}
+
+struct HostString {
+  const char *data;
+  int32_t length;
+};
+
+} // namespace
+
+// The functions the generated header declares: the inputs reach the domain
+// and the outputs come back, though the domain keeps both in its state.
+TEST(HostInterfaceTest, InputsAndOutputs) {
+  strd::StrideEnvironment env;
+  env.setHostInterface(true);
+  ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                             "host_interface.stride"));
+  const std::string header = env.generateCHeaderString();
+  ASSERT_TRUE(env.compileInMemory());
+
+  auto *init = hostFunction<int32_t()>(env, header, "HostDomain_init");
+  auto *reset = hostFunction<int32_t()>(env, header, "HostDomain_reset");
+  auto *process = hostFunction<int32_t(
+      const double *, const int32_t *, const bool *, const HostString *,
+      double *, int32_t *, bool *, HostString *)>(env, header,
+                                                  "HostDomain_process");
+  ASSERT_NE(init, nullptr);
+  ASSERT_NE(reset, nullptr);
+  ASSERT_NE(process, nullptr);
+
+  const double in = 7.0;
+  const int32_t values[4] = {1, -2, 3, -4};
+  const bool enable = true;
+  const HostString label = {"abc", 3};
+  double sum = -1.0;
+  // One more than the array, to see a write past it
+  int32_t copies[5] = {0, 0, 0, 0, 77};
+  bool enabled = false;
+  HostString labelOut = {nullptr, 0};
+  auto step = [&]() {
+    return process(&in, values, &enable, &label, &sum, copies, &enabled,
+                   &labelOut);
+  };
+
+  EXPECT_EQ(step(), strd::kHostNotInitialized);
+  EXPECT_EQ(reset(), strd::kHostNotInitialized);
+  EXPECT_DOUBLE_EQ(sum, -1.0) << "a refused call writes nothing";
+
+  for (int run = 0; run < 2; ++run) {
+    EXPECT_EQ(init(), 0);
+    EXPECT_EQ(step(), 0);
+    EXPECT_DOUBLE_EQ(sum, 107.0) << "module memory starts from its default";
+    EXPECT_EQ(step(), 0);
+    EXPECT_DOUBLE_EQ(sum, 114.0) << "and is kept between calls";
+  }
+  for (int i = 0; i < 4; ++i) {
+    EXPECT_EQ(copies[i], values[i]);
+  }
+  EXPECT_EQ(copies[4], 77);
+  EXPECT_TRUE(enabled);
+  EXPECT_EQ(std::string(labelOut.data, labelOut.length), "abc");
+  EXPECT_DOUBLE_EQ(in, 7.0);
+
+  EXPECT_EQ(process(nullptr, values, &enable, &label, &sum, copies, &enabled,
+                    &labelOut),
+            strd::kHostNullArgument);
+  EXPECT_DOUBLE_EQ(sum, 114.0);
+}
+
+// A domain with a subdomain keeps its signals outside a state block
+TEST(HostInterfaceTest, DomainWithSubdomain) {
+  strd::StrideEnvironment env;
+  env.setHostInterface(true);
+  ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                             "host_interface.stride"));
+  const std::string header = env.generateCHeaderString();
+  ASSERT_TRUE(env.compileInMemory());
+  auto *init = hostFunction<int32_t()>(env, header, "HostParent_init");
+  auto *process = hostFunction<int32_t(const int32_t *, int32_t *)>(
+      env, header, "HostParent_process");
+  ASSERT_NE(init, nullptr);
+  ASSERT_NE(process, nullptr);
+  int32_t in = 21;
+  int32_t out = 0;
+  EXPECT_EQ(init(), 0);
+  EXPECT_EQ(process(&in, &out), 0);
+  EXPECT_EQ(out, 42);
+  in = 5;
+  EXPECT_EQ(process(&in, &out), 0);
+  EXPECT_EQ(out, 10);
+}
+
+// The symbols follow the interface, so another interface does not link
+TEST(HostInterfaceTest, SymbolFollowsTheInterface) {
+  strd::HostDomain domain;
+  domain.name = "D";
+  strd::HostArgument arg;
+  arg.name = "In";
+  arg.cType = "double";
+  domain.arguments = {arg};
+  const std::string symbol =
+      strd::HostInterface::hostSymbol(domain, "_process");
+  EXPECT_EQ(symbol, strd::HostInterface::hostSymbol(domain, "_process"));
+  EXPECT_NE(symbol.find("header_must_match_object"), std::string::npos);
+
+  auto differs = [&](auto change) {
+    strd::HostDomain other = domain;
+    change(other.arguments[0]);
+    return strd::HostInterface::hostSymbol(other, "_process") != symbol;
+  };
+  EXPECT_TRUE(differs([](strd::HostArgument &a) { a.name = "Other"; }));
+  EXPECT_TRUE(differs([](strd::HostArgument &a) { a.cType = "float"; }));
+  EXPECT_TRUE(differs([](strd::HostArgument &a) { a.isOutput = true; }));
+  EXPECT_TRUE(differs([](strd::HostArgument &a) {
+    a.isArray = true;
+    a.elements = 4;
+  }));
+}
+
+// The JIT and board runtimes call the domain's own functions: they get no
+// second state block
+TEST(HostInterfaceTest, OffByDefault) {
+  strd::StrideEnvironment env;
+  ASSERT_TRUE(env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR "sensor_dsp.stride"));
+  for (const auto &function : env.mStrideEnv.TheModule->functions()) {
+    EXPECT_EQ(function.getName().str().find("header_must_match_object"),
+              std::string::npos);
+  }
+}

@@ -682,7 +682,8 @@ TestRunResult FunctionTestRunner::runTestWithFunction(const FunctionTestSpec& sp
         }
 
         result.ticksExecuted = spec.tickCount;
-        result.perfMetrics = PerfAnalyzer::profile(50, 2000, [&]() {
+        // 200 samples of >= 10 us batches each: ~2 ms of measurement per test.
+        result.perfMetrics = PerfAnalyzer::profile(50, 200, [&]() {
             invokeStep();
         });
 

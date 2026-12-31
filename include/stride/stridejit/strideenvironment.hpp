@@ -33,9 +33,11 @@
 #include "stride/stridegen/clocktree.hpp"
 #include "stride/stridegen/componentregistry.hpp"
 #include "stride/stridegen/resourceresolver.hpp"
+#include "stride/stridejit/hostinterface.hpp"
 #include "stride/stridejit/hostfunction.hpp"
 #include "stride/stridejit/stride_domain_table.h"
 #include "stride/stridejit/statelayout.hpp"
+#include "stride/stridejit/statemachine.hpp"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/utils/cachemanager.h"
 #include "stride/utils/logger.h"
@@ -269,6 +271,11 @@ public:
   // STRIDE_STATUS_OUT_OF_RANGE). On by default; --no-bounds-check turns it off.
   void setBoundsCheck(bool enabled) { mStrideEnv.boundsCheck = enabled; }
   bool isBoundsChecking() const { return mStrideEnv.boundsCheck; }
+  // Adds the functions a C host calls (hostinterface.hpp) to the module. Set
+  // it, and the target, before generateIr when the object goes with the
+  // header of generateCHeaderString: without it that header does not link.
+  void setHostInterface(bool enabled) { m_hostInterface = enabled; }
+  bool hostInterface() const { return m_hostInterface; }
   // The resolved trees generateIr compiled, in the order given
   const std::vector<ASTNode> &trees() const { return m_trees; }
   unsigned getCacheLine() const {
@@ -312,6 +319,9 @@ public:
     bool hasReset{false};
     bool hasProcess{false};
     bool hasStop{false};
+    // Runtime settings a domainSettings gives a value, its own and those of
+    // the subdomains its process runs: name, value
+    std::vector<std::pair<std::string, double>> settings;
   };
   // After generateIr
   std::vector<ProgramDomain> programDomains() const;
@@ -428,6 +438,14 @@ public:
                    const std::string &domainName = "");
 
   // Functional state machine accessors (no hardcoded string mangling required)
+  // Where a state machine's field (an Int32) is in the domain's state block:
+  // the field getActiveStateId reads and requestTransition writes. Callers
+  // that ask every step can look it up once and read it directly. Empty when
+  // the domain has no such field.
+  std::optional<size_t>
+  stateMachineFieldOffset(StateMachineField field,
+                          const std::string &smName = "",
+                          const std::string &domainName = "") const;
   std::optional<int32_t>
   getActiveStateId(const void *statePtr, const std::string &smName = "",
                    const std::string &domainName = "") const;
@@ -643,6 +661,10 @@ private:
   bool m_optimizeCode{true};
   bool m_validate{true};
   bool m_moduleOptimized{false};
+  bool m_hostInterface{false};
+  // The domains with functions in the module (only domainName when given)
+  std::vector<HostDomain> hostDomains(const std::string &domainName) const;
+  bool emitHostInterface();
   bool m_cacheObjectCode{true};
   bool m_cacheBitcode{true};
   bool m_debugInfo{false};

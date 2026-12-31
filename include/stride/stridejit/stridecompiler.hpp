@@ -433,8 +433,10 @@ public:
     return nullptr;
   }
 
+  // Reports code that can't be generated, which fails the compilation
   llvm::Value *LogErrorV(const char *Str) {
     LogError(Str);
+    ++compileErrors;
     return nullptr;
   }
 

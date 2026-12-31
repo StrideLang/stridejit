@@ -199,6 +199,35 @@ TEST(JITControlFlowTest, LoopBasic) {
   EXPECT_EQ(Out, 1118);
 }
 
+// A loop's local arrays start from their default on every execution, or from
+// 0 without one, never from what an earlier execution left on the stack. They
+// were once allocated uninitialized and their default ignored, which made a
+// game's depth-first search (Hearthlands' MeasureTrackRuns) give different
+// results in different processes.
+TEST(JITControlFlowTest, LoopLocalArraysStartFromTheirDefault) {
+  strd::StrideEnvironment strenv;
+
+  ASSERT_TRUE(strenv.generateIr(STRIDEJIT_TESTS_SOURCE_DIR
+                                "loop_local_array_init.stride"));
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_process", args);
+  auto value = [&](const char *name) {
+    return strenv
+        .getStateVar<int32_t>(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-1);
+  };
+  EXPECT_EQ(value("ScratchFirst"), 0);
+  EXPECT_EQ(value("ScratchSecond"), 0);
+  EXPECT_EQ(value("UsedFirst"), 0);
+  EXPECT_EQ(value("UsedSecond"), 0);
+  EXPECT_EQ(value("MarksSum"), 40);
+  EXPECT_EQ(value("StepsSum"), 60);
+}
+
 // A loop's output array sized by OutputPort.size takes the size of the array
 // the call writes to, and the loop fills it in place.
 TEST(JITControlFlowTest, LoopOutputPortSize) {
@@ -922,7 +951,8 @@ TEST(JITControlFlowTest, DomainOnResetAndRateAdapter) {
     std::ifstream hdr(headerPath);
     std::string header((std::istreambuf_iterator<char>(hdr)),
                        std::istreambuf_iterator<char>());
-    EXPECT_NE(header.find("void RootDomain_reset("), std::string::npos);
+    EXPECT_NE(header.find("int32_t RootDomain_reset(void)"),
+              std::string::npos);
   }
   std::remove(headerPath.c_str());
   ASSERT_TRUE(strenv.compileInMemory());
@@ -1093,7 +1123,7 @@ TEST(JITControlFlowTest, StandaloneReactionSimple) {
 
   double out = 1.0;
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *)>();
   Entry(&out);
   EXPECT_FLOAT_EQ(out, 4.0);
 }
@@ -1178,7 +1208,7 @@ TEST(JITControlFlowTest, StandaloneReaction) {
 
   double out = 1.0;
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(double *)>();
   Entry(&out);
   EXPECT_FLOAT_EQ(out, 4.0);
 }
@@ -1228,7 +1258,7 @@ TEST(JITControlFlowTest, StandaloneLoopSimple) {
       strenv.getFunction("LoopSimple");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(int32_t *)>();
   EXPECT_NE(Entry, nullptr);
 
   int32_t out = 0;
@@ -1323,7 +1353,7 @@ TEST(JITControlFlowTest, StandaloneLoop) {
   llvm::Expected<llvm::orc::ExecutorAddr> EntrySym = strenv.getFunction("Add");
   EXPECT_TRUE(static_cast<bool>(EntrySym));
 
-  auto *Entry = EntrySym->toPtr<void (*)(...)>();
+  auto *Entry = EntrySym->toPtr<void (*)(int32_t *, int32_t *, int32_t)>();
   EXPECT_NE(Entry, nullptr);
 
   int32_t out = 0;

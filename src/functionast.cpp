@@ -87,6 +87,10 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
     if (!defaultNode) {
       defaultNode = decl->getPropertyValue("value");
     }
+    if (!defaultNode && decl->getEntityType() == "trigger") {
+      // A trigger has no default to write: it is off until something fires it
+      defaultNode = std::make_shared<ValueNode>(false, __FILE__, __LINE__);
+    }
     if (defaultNode) {
       if (decl->getNodeType() == AST::Declaration) {
         llvm::Type *type = state.getLLVMType(decl);
@@ -301,7 +305,7 @@ void FunctionAST::allocateInternalVariables(StrideCompiler &state,
 
         // Register in NamedValues so VariableExprAST and assignments locate the
         // alloca
-        state.NamedValues[varName] = {alloca, type};
+        state.NamedValues[varName] = {alloca, llvm::ArrayType::get(type, size)};
         if (state.debugEmitter && state.debugEmitter->isInitialized()) {
           state.debugEmitter->emitLocalVariable(
               *state.Builder, alloca, varName, decl->getRelativeFilename(),
@@ -777,7 +781,40 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       }
     }
 
-    // Allocate any local non-port ArrayDeclarations in PreheaderBB
+    // A number, switch or real default as a constant of type, or null
+    auto defaultConstant = [](ASTNode node,
+                              llvm::Type *type) -> llvm::Constant * {
+      if (!node || !type) {
+        return nullptr;
+      }
+      double real = 0.0;
+      if (node->getNodeType() == AST::Int) {
+        real = double(std::static_pointer_cast<ValueNode>(node)->getIntValue());
+      } else if (node->getNodeType() == AST::Real) {
+        real = std::static_pointer_cast<ValueNode>(node)->getRealValue();
+      } else if (node->getNodeType() == AST::Switch) {
+        real = std::static_pointer_cast<ValueNode>(node)->getSwitchValue()
+                   ? 1.0
+                   : 0.0;
+      } else {
+        return nullptr;
+      }
+      if (type->isFloatingPointTy()) {
+        return llvm::ConstantFP::get(type, real);
+      }
+      if (type->isIntegerTy(1)) {
+        return llvm::ConstantInt::get(type, real != 0.0 ? 1 : 0);
+      }
+      if (type->isIntegerTy()) {
+        return llvm::ConstantInt::get(type, int64_t(real), true);
+      }
+      return nullptr;
+    };
+
+    // Allocate any local non-port ArrayDeclarations in PreheaderBB. A loop is
+    // reset on every execution, so each array starts from its default (one
+    // value for every element, or a list), or from 0 like every other signal
+    // without one: never from what the stack held
     for (const auto &decl : internalVariables) {
       if (decl && decl->getNodeType() == AST::ArrayDeclaration) {
         std::string varName = decl->getName();
@@ -790,8 +827,28 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
         llvm::Type *elemTy = state.getLLVMType(decl);
         llvm::AllocaInst *alloca = state.CreateEntryBlockAllocaArray(
             TheFunction, varName, elemTy, sz);
+        if (elemTy && elemTy->isSized()) {
+          auto defaultNode = decl->getPropertyValue("default");
+          std::vector<llvm::Constant *> elements(
+              sz, llvm::Constant::getNullValue(elemTy));
+          if (defaultNode && defaultNode->getNodeType() == AST::List) {
+            const auto &children = defaultNode->getChildren();
+            for (size_t i = 0; i < children.size() && i < elements.size();
+                 ++i) {
+              if (auto *c = defaultConstant(children[i], elemTy)) {
+                elements[i] = c;
+              }
+            }
+          } else if (auto *c = defaultConstant(defaultNode, elemTy)) {
+            std::fill(elements.begin(), elements.end(), c);
+          }
+          state.Builder->CreateStore(
+              llvm::ConstantArray::get(llvm::ArrayType::get(elemTy, sz),
+                                       elements),
+              alloca);
+        }
         OldVals[varName] = nullptr;
-        state.NamedValues[varName] = {alloca, elemTy};
+        state.NamedValues[varName] = {alloca, llvm::ArrayType::get(elemTy, sz)};
       }
     }
 
@@ -2053,6 +2110,14 @@ void processArgGroup(
       assert(list);
       for (const auto &expr : list->elements()) {
         auto [val, elemType] = expr->codegen(state);
+        if (!val) {
+          LOG_ERROR() << expr->locationText()
+                      << ": an element of the list passed to "
+                      << std::string(CalleeF->getName())
+                      << " produced no value" << std::endl;
+          ++state.compileErrors; // the call can't be built
+          return;
+        }
         if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr.get())) {
           auto indeces = varExpr->getIndices();
           if (!indeces.empty() && val->getType()->isPointerTy()) {
@@ -2463,6 +2528,30 @@ void strd::reportStringResultBound(StrideCompiler &state,
   }
 }
 
+// Creates the variable that carries the result of a call to the next call of
+// its stream. Modules get theirs from processArgGroup, which passes its
+// address; instructions and external calls store their result in it.
+void createIntermediate(StrideCompiler &state,
+                        const std::vector<std::unique_ptr<ExprAST>> &outArgs,
+                        const std::vector<llvm::Type *> &outTypes) {
+  auto *variable =
+      outArgs.empty() ? nullptr
+                      : dynamic_cast<VariableExprAST *>(outArgs[0].get());
+  if (!variable || !variable->isIntermediate ||
+      state.NamedValues.count(variable->getName()) > 0 ||
+      state.globalExists(variable->getName())) {
+    return;
+  }
+  llvm::Type *type =
+      !outTypes.empty() && outTypes[0] && !outTypes[0]->isVoidTy()
+          ? outTypes[0]
+          : state.realType();
+  llvm::AllocaInst *storage = state.CreateEntryBlockAlloca(
+      state.Builder->GetInsertBlock()->getParent(), variable->getName(), type);
+  state.Builder->CreateStore(llvm::Constant::getNullValue(type), storage);
+  state.NamedValues[variable->getName()] = {storage, type};
+}
+
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 CallExprAST::codegen(StrideCompiler &state) {
   // Look up the name in the global module table.
@@ -2488,6 +2577,8 @@ CallExprAST::codegen(StrideCompiler &state) {
   if (callType != CallableType::External) {
     processArgGroup(state, OutArgs, CalleeF, CallArgs, true, &tempOuts,
                     &OutArgsDataType);
+  } else {
+    createIntermediate(state, OutArgs, OutArgsDataType);
   }
 
   auto protoIt = state.FunctionProtos.find(Callee);
@@ -2657,6 +2748,10 @@ CallExprAST::codegen(StrideCompiler &state) {
         for (size_t k = 0; k < numVarArgs; ++k) {
           size_t argIdx = prefixCount + k;
           auto [argVal, argType] = InArgs[argIdx]->codegen(state);
+          if (!argVal) {
+            ++state.compileErrors; // the call can't be built
+            return {nullptr, std::nullopt};
+          }
           llvm::Type *valType =
               (argType.has_value() && argType.value() &&
                !argType.value()->isVoidTy())
@@ -2752,6 +2847,10 @@ CallExprAST::codegen(StrideCompiler &state) {
         for (size_t k = 0; k < numVarArgs; ++k) {
           size_t argIdx = prefixCount + k;
           auto [argVal, argType] = InArgs[argIdx]->codegen(state);
+          if (!argVal) {
+            ++state.compileErrors; // the call can't be built
+            return {nullptr, std::nullopt};
+          }
           llvm::Type *valType =
               (argType.has_value() && argType.value() &&
                !argType.value()->isVoidTy())
@@ -3062,6 +3161,10 @@ CallExprAST::codegen(StrideCompiler &state) {
   if (callType == CallableType::External) {
     if (!call->getType()->isVoidTy() && !statusReturned && OutArgs.size() > 0) {
       auto [outVal, outType] = OutArgs[0]->codegen(state);
+      if (!outVal) {
+        ++state.compileErrors; // the result has nowhere to go
+        return {nullptr, std::nullopt};
+      }
       llvm::Value *result = call;
       auto *outVar = dynamic_cast<VariableExprAST *>(OutArgs[0].get());
       if (outType.has_value() && outType.value()) {
@@ -3154,11 +3257,15 @@ LLVMCommandAST::substituteTokens(const std::string &processingTemplate,
 
 std::pair<llvm::Value *, std::optional<llvm::Type *>>
 LLVMCommandAST::codegen(StrideCompiler &state) {
+  createIntermediate(state, OutArgs, OutArgsDataType);
   std::vector<std::pair<llvm::Value *, std::optional<llvm::Type *>>> CallArgs;
 
   auto processArg = [&](ExprAST *expr, llvm::Value *val,
                         std::optional<llvm::Type *> elemType)
       -> std::pair<llvm::Value *, std::optional<llvm::Type *>> {
+    if (!val) {
+      return {nullptr, std::nullopt};
+    }
     if (auto *varExpr = dynamic_cast<VariableExprAST *>(expr)) {
       auto indeces = varExpr->getIndices();
       if (!indeces.empty() && val->getType()->isPointerTy()) {
@@ -4305,6 +4412,20 @@ LLVMCommandAST::codegen(StrideCompiler &state) {
     LOG_ERROR() << "ERROR: unrecognised command format: " << substituted
                 << std::endl;
     assert(0 == 1);
+  }
+
+  // Nothing assigns an intermediate, so its result is stored here. Any other
+  // destination is assigned from the value returned.
+  auto *outVar = OutArgs.empty()
+                     ? nullptr
+                     : dynamic_cast<VariableExprAST *>(OutArgs[0].get());
+  if (outval && outVar && outVar->isIntermediate) {
+    auto [storage, storageType] = outVar->codegen(state);
+    if (storage && storage->getType()->isPointerTy() &&
+        storageType.has_value() && storageType.value()) {
+      state.Builder->CreateStore(
+          convertScalar(state, outval, storageType.value()), storage);
+    }
   }
 
   return {outval, outtype};

@@ -1,0 +1,46 @@
+# The input and the output of each module run in different domains. Counter is
+# written by a reaction in one and read in the other; Follow is triggered by a
+# call in one and writes in the other.
+
+_domainDefinition RootDomain { framework: _DesktopFramework rate: none }
+_domainDefinition ControlDomain { framework: _DesktopFramework rate: 100 parentDomain: RootDomain }
+_domainDefinition AudioDomain { framework: _DesktopFramework rate: 48000 parentDomain: RootDomain }
+
+module CountOn {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        switch Input { domain: InputPort.domain }
+        signal Counter { type: Int default: 0 domain: InputPort.domain }
+        signal Output { type: Int domain: OutputPort.domain }
+    ]
+    streams: [
+        Input >> reaction { Counter + 1 >> Counter; };
+        Counter * 10 >> Output;
+    ]
+}
+
+module Follow {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input[2] { type: Real domain: InputPort.domain }
+        signal Output { type: Real domain: OutputPort.domain }
+    ]
+    streams: [
+        Input[0] >> Output;
+        Input >> Greater() >> reaction { 100.0 >> Output; domain: OutputPort.domain };
+    ]
+}
+
+switch Gate { domain: ControlDomain default: off }
+signal Values[2] { type: Real domain: ControlDomain default: [1.0, 2.0] }
+signal Count { type: Int domain: AudioDomain }
+signal Followed { type: Real domain: AudioDomain }
+
+Gate >> CountOn() >> Count;
+Values >> Follow() >> Followed;

@@ -99,6 +99,9 @@ public:
   const std::string &getName() const { return Name; }
   std::vector<std::variant<size_t, std::string>> getIndices() const;
   const std::string &getIndexDataType() const { return IndexDataType; }
+  // Set on the variable that carries a call's result to the next call of its
+  // stream. Nothing declares it: the call that writes it creates it.
+  bool isIntermediate{false};
   void collectReferencedVars(std::set<std::string> &readVars,
                              std::set<std::string> &writeVars,
                              std::set<std::string> &portProps) const override {

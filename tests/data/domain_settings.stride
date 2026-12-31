@@ -1,0 +1,26 @@
+# domainSettings give runtime settings the values the domains start with.
+# The timer's own setting goes to its table entry; the audio domain's
+# settings go to the entry of the block domain that runs it.
+use Desktop version 1.0
+
+signal T { type: Int default: 0 domain: PlatformTimerDomain }
+T + 1 >> T;
+
+signal A { type: Real default: 0.0 domain: PlatformAudioDomain }
+A + 1.0 >> A;
+
+domainSettings TimerSettings {
+    domain: PlatformTimerDomain
+    options: [
+        configurationValue { option: _TimerRate value: 250 }
+    ]
+}
+
+domainSettings AudioSettings {
+    domain: PlatformAudioDomain
+    options: [
+        configurationValue { option: _AudioBufferSize value: 512 },
+        configurationValue { option: _AudioNumOutputChannels value: 1 },
+        FlushDenormals
+    ]
+}

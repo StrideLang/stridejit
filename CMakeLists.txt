@@ -136,6 +136,7 @@ set(STRIDEJIT_SRC
   src/binaryexprast.cpp
   src/bufferspec.cpp
   src/clockstart.cpp
+  src/hostinterface.cpp
   src/listexprast.cpp
   src/numberexprast.cpp
   src/functionast.cpp
@@ -155,6 +156,7 @@ set(STRIDEJIT_HEADERS
   include/stride/stridejit/binaryexprast.hpp
   include/stride/stridejit/bufferspec.hpp
   include/stride/stridejit/clockstart.hpp
+  include/stride/stridejit/hostinterface.hpp
   include/stride/stridejit/listexprast.hpp
   include/stride/stridejit/numberexprast.hpp
   include/stride/stridejit/functionast.hpp
@@ -230,6 +232,7 @@ if (STRIDEJIT_BUILD_TESTING)
     include/stride/testing/testspec.hpp
     include/stride/testing/memorytracker.hpp
     include/stride/testing/perfanalyzer.hpp
+    include/stride/testing/floatmode.hpp
     include/stride/testing/dynamicloader.hpp
     include/stride/testing/specextractor.hpp
     include/stride/testing/functiontestrunner.hpp

@@ -914,6 +914,9 @@ bool StrideEnvironment::generateIr(const std::vector<std::string> &paths,
     }
   }
 
+  if (m_hostInterface && !emitHostInterface()) {
+    return false;
+  }
   if (emitAllFunctions) {
     optimizeModule();
   } else {
@@ -980,6 +983,11 @@ bool StrideEnvironment::generateIr(ASTNode root, bool emitAllFunctions) {
 
   if (emitAllFunctions) {
     generateAllRootFunctions(root);
+  }
+  if (m_hostInterface && !emitHostInterface()) {
+    return false;
+  }
+  if (emitAllFunctions) {
     optimizeModule();
   } else {
     m_moduleOptimized = false;
@@ -2853,6 +2861,21 @@ bool StrideEnvironment::setStateVar(void *statePtr, const std::string &varName,
   return false;
 }
 
+std::optional<size_t>
+StrideEnvironment::stateMachineFieldOffset(StateMachineField field,
+                                           const std::string &smName,
+                                           const std::string &domainName) const {
+  const auto *info = findStructInfo(mStrideEnv, domainName);
+  if (!info || !info->structType) {
+    return std::nullopt;
+  }
+  auto fieldIdxOpt = findFieldByFunctionality(*info, field, smName);
+  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size()) {
+    return std::nullopt;
+  }
+  return static_cast<size_t>(info->fieldOffsets[*fieldIdxOpt]);
+}
+
 std::optional<int32_t>
 StrideEnvironment::getActiveStateId(const void *statePtr,
                                     const std::string &smName,
@@ -2860,18 +2883,13 @@ StrideEnvironment::getActiveStateId(const void *statePtr,
   if (!statePtr) {
     return std::nullopt;
   }
-  const auto *info = findStructInfo(mStrideEnv, domainName);
-  if (!info || !info->structType) {
+  auto offset =
+      stateMachineFieldOffset(StateMachineField::ActiveStateId, smName,
+                              domainName);
+  if (!offset) {
     return std::nullopt;
   }
-
-  auto fieldIdxOpt =
-      findFieldByFunctionality(*info, StateMachineField::ActiveStateId, smName);
-  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size())
-    return std::nullopt;
-
-  uint64_t offset = info->fieldOffsets[*fieldIdxOpt];
-  const char *bytePtr = static_cast<const char *>(statePtr) + offset;
+  const char *bytePtr = static_cast<const char *>(statePtr) + *offset;
   return *reinterpret_cast<const int32_t *>(bytePtr);
 }
 
@@ -2888,27 +2906,18 @@ bool StrideEnvironment::requestTransition(
   if (!statePtr) {
     return false;
   }
-  const auto *info = findStructInfo(mStrideEnv, domainName);
-  if (!info || !info->structType) {
+  auto offset = stateMachineFieldOffset(StateMachineField::TransitionRequestId,
+                                        smName, domainName);
+  if (!offset) {
     return false;
   }
-
-  auto fieldIdxOpt = findFieldByFunctionality(
-      *info, StateMachineField::TransitionRequestId, smName);
-  if (!fieldIdxOpt || *fieldIdxOpt >= info->fieldOffsets.size()) {
-    return false;
-  }
-
-  uint64_t offset = info->fieldOffsets[*fieldIdxOpt];
-  char *bytePtr = static_cast<char *>(statePtr) + offset;
+  char *bytePtr = static_cast<char *>(statePtr) + *offset;
   *reinterpret_cast<int32_t *>(bytePtr) = transitionId;
 
   if (transitionArg.has_value()) {
-    auto argFieldIdxOpt = findFieldByFunctionality(
-        *info, StateMachineField::TransitionRequestArg, smName);
-    if (argFieldIdxOpt && *argFieldIdxOpt < info->fieldOffsets.size()) {
-      uint64_t argOffset = info->fieldOffsets[*argFieldIdxOpt];
-      char *argBytePtr = static_cast<char *>(statePtr) + argOffset;
+    if (auto argOffset = stateMachineFieldOffset(
+            StateMachineField::TransitionRequestArg, smName, domainName)) {
+      char *argBytePtr = static_cast<char *>(statePtr) + *argOffset;
       *reinterpret_cast<int32_t *>(argBytePtr) = transitionArg.value();
     }
   }
@@ -4665,6 +4674,24 @@ StrideEnvironment::programDomains() const {
   }
   collect(mStrideEnv.m_tree);
 
+  // The values domainSettings give runtime settings
+  const ResourcePlan plan = resourcePlan();
+  auto givenSettings = [&](const std::string &domainName,
+                           std::vector<std::pair<std::string, double>> &out) {
+    auto it = plan.runtimeSettings.find(domainName);
+    if (it == plan.runtimeSettings.end()) {
+      return;
+    }
+    for (const auto &setting : it->second) {
+      if (setting.given &&
+          std::none_of(out.begin(), out.end(), [&](const auto &entry) {
+            return entry.first == setting.name;
+          })) {
+        out.emplace_back(setting.name, setting.value);
+      }
+    }
+  };
+
   auto &module = *mStrideEnv.TheModule;
   for (const auto &decl : decls) {
     const std::string &name = decl->getName();
@@ -4728,6 +4755,16 @@ StrideEnvironment::programDomains() const {
     domain.hasReset = reset && !reset->isDeclaration();
     domain.hasProcess = true;
     domain.hasStop = stop && !stop->isDeclaration();
+    // Its own settings, then those of the subdomains its process runs,
+    // which have no entry of their own
+    givenSettings(name, domain.settings);
+    for (const auto &child : decls) {
+      auto parent = child->getPropertyValue("parentDomain");
+      if (parent && ASTQuery::getNodeName(parent) == name &&
+          mStrideEnv.parentTickedDomains.count(child->getName())) {
+        givenSettings(child->getName(), domain.settings);
+      }
+    }
     result.push_back(domain);
   }
   return result;
@@ -4750,8 +4787,11 @@ bool StrideEnvironment::emitDomainTable() {
   auto *infoTy = llvm::StructType::create(
       ctx,
       {ptrTy, ptrTy, ptrTy, f64, i32, i32, i32, ptrTy, ptrTy, ptrTy, ptrTy,
-       ptrTy, ptrTy, ptrTy},
+       ptrTy, ptrTy, ptrTy, ptrTy, i32},
       "StrideDomainInfo");
+  // StrideDomainSetting
+  auto *settingTy =
+      llvm::StructType::create(ctx, {ptrTy, f64}, "StrideDomainSetting");
   auto *nullPtr = llvm::ConstantPointerNull::get(ptrTy);
 
   auto cString = [&](const std::string &text) -> llvm::Constant * {
@@ -4802,6 +4842,22 @@ bool StrideEnvironment::emitDomainTable() {
                                               domain.rateDefault, mStrideEnv),
           ptrTy);
     }
+    // The values domainSettings give its runtime settings
+    llvm::Constant *settings = nullPtr;
+    if (!domain.settings.empty()) {
+      std::vector<llvm::Constant *> items;
+      for (const auto &[settingName, value] : domain.settings) {
+        items.push_back(llvm::ConstantStruct::get(
+            settingTy,
+            {cString(settingName), llvm::ConstantFP::get(f64, value)}));
+      }
+      auto *arrayTy = llvm::ArrayType::get(settingTy, items.size());
+      auto *gv = new llvm::GlobalVariable(
+          module, arrayTy, true, llvm::GlobalValue::PrivateLinkage,
+          llvm::ConstantArray::get(arrayTy, items),
+          "__stride_dt_settings_" + domain.name);
+      settings = llvm::ConstantExpr::getPointerCast(gv, ptrTy);
+    }
     entries.push_back(llvm::ConstantStruct::get(
         infoTy,
         {cString(domain.name), cString(domain.parent), cString(domain.driver),
@@ -4813,7 +4869,8 @@ bool StrideEnvironment::emitDomainTable() {
          thunk(domain.name, "_reset"), thunk(domain.name, "_process"),
          thunk(domain.name, "_stop"),
          cString(rateVariable == nullPtr ? std::string() : domain.rateSetting),
-         rateVariable}));
+         rateVariable, settings,
+         llvm::ConstantInt::get(i32, domain.settings.size())}));
   }
   auto *tableTy = llvm::ArrayType::get(infoTy, entries.size());
   auto *table = new llvm::GlobalVariable(
@@ -5140,64 +5197,8 @@ static std::string toUpperSnake(const std::string &str) {
   return result;
 }
 
-std::string
-StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
-  std::ostringstream ss;
-  std::string guardBase =
-      domainName.empty() ? "STRIDE_GENERATED" : toUpperSnake(domainName);
-  std::string guard = guardBase + "_H";
-
-  ss << "/* Auto-generated by Stride Compiler - Do Not Edit */\n";
-  ss << "#ifndef " << guard << "\n";
-  ss << "#define " << guard << "\n\n";
-  ss << "#include <stdint.h>\n";
-  ss << "#include <stdbool.h>\n";
-  ss << "#include <stddef.h>\n";
-  const bool hasDomainTable =
-      mStrideEnv.TheModule &&
-      mStrideEnv.TheModule->getGlobalVariable("stride_program_domains");
-  if (hasDomainTable) {
-    ss << "#include \"stride_domain_table.h\"\n";
-  }
-  ss << "\n";
-  ss << "#ifdef STRIDERUNTIME_STRING_H\n";
-  ss << "using StrideStringView = strd::StrideStringView;\n";
-  ss << "#elif !defined(STRIDE_STRING_VIEW_DEFINED)\n";
-  ss << "#define STRIDE_STRING_VIEW_DEFINED\n";
-  ss << "typedef struct StrideStringView {\n";
-  ss << "  const char *data;\n";
-  ss << "  int32_t length;\n";
-  ss << "} StrideStringView;\n";
-  ss << "#endif\n\n";
-  ss << "#ifdef __cplusplus\n";
-  ss << "extern \"C\" {\n";
-  ss << "#endif\n\n";
-
-  auto strTyIt = mStrideEnv.typesMap.find(DataTypes::String);
-  llvm::Type *strTy =
-      (strTyIt != mStrideEnv.typesMap.end()) ? strTyIt->second : nullptr;
-  auto llvmTypeToCType = [&](llvm::Type *ty) -> std::string {
-    if (!ty)
-      return "double";
-    if (ty == strTy)
-      return "StrideStringView";
-    if (ty->isIntegerTy(1))
-      return "bool";
-    if (ty->isIntegerTy(8))
-      return "int8_t";
-    if (ty->isIntegerTy(16))
-      return "int16_t";
-    if (ty->isIntegerTy(32))
-      return "int32_t";
-    if (ty->isIntegerTy(64))
-      return "int64_t";
-    if (ty->isFloatTy())
-      return "float";
-    if (ty->isDoubleTy())
-      return "double";
-    return "double";
-  };
-
+std::vector<HostDomain>
+StrideEnvironment::hostDomains(const std::string &domainName) const {
   // Collect target domain names
   std::vector<std::string> domains;
   if (!domainName.empty()) {
@@ -5264,11 +5265,10 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
     }
   }
 
+  // Describing a domain only reads the compiler's tables
+  auto &state = const_cast<StrideCompiler &>(mStrideEnv);
+  std::vector<HostDomain> described;
   for (const auto &dom : domains) {
-    std::string initFunc = dom + "_init";
-    std::string resetFunc = dom + "_reset";
-    std::string processFunc = dom + "_process";
-
     std::shared_ptr<DeclarationNode> domDecl;
     for (const auto &t : m_trees) {
       if (!t)
@@ -5280,194 +5280,95 @@ StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
     if (!domDecl && mStrideEnv.m_tree) {
       domDecl = ASTQuery::findDeclarationByName(dom, {}, mStrideEnv.m_tree);
     }
+    described.push_back(HostInterface::describe(dom, domDecl, state));
+  }
+  return described;
+}
 
-    std::set<std::string> outputNames;
-    if (domDecl) {
-      if (auto outProp = domDecl->getPropertyValue("outputs")) {
-        for (const auto &child : outProp->getChildren()) {
-          if (child->getNodeType() == AST::Declaration) {
-            outputNames.insert(
-                std::static_pointer_cast<DeclarationNode>(child)->getName());
-          }
-        }
-      }
+bool StrideEnvironment::emitHostInterface() {
+  const auto *layout = getDataLayout();
+  if (!layout) {
+    LOG_ERROR() << "No data layout for the C interface" << std::endl;
+    return false;
+  }
+  for (const auto &domain : hostDomains("")) {
+    if (!domain.hasInit || !domain.hasProcess ||
+        !domain.unavailable.empty()) {
+      continue; // the header says so, or does not list it
     }
-
-    // 0. The load function: the domain's onLoad, once per program
-    if (mStrideEnv.TheModule &&
-        mStrideEnv.TheModule->getFunction(dom + "_load")) {
-      ss << "/**\n";
-      ss << " * @brief Runs the onLoad streams of " << dom
-         << " once per program. " << dom << "_init calls it\n";
-      ss << " * first; call it earlier to load before the first instance.\n";
-      ss << " */\n";
-      ss << "void " << dom << "_load(void);\n\n";
+    if (!HostInterface::emit(domain, *layout, mStrideEnv)) {
+      LOG_ERROR() << "Could not make the C interface of domain '"
+                  << domain.name << "'" << std::endl;
+      return false;
     }
+  }
+  return true;
+}
 
-    // 1. Emit init function prototype
-    auto initIt = mStrideEnv.FunctionProtos.find(initFunc);
-    auto *initLlvm = mStrideEnv.TheModule
-                         ? mStrideEnv.TheModule->getFunction(initFunc)
-                         : nullptr;
-    if (initIt != mStrideEnv.FunctionProtos.end()) {
-      ss << "/**\n";
-      ss << " * @brief Initializes or resets the " << dom << " domain state.\n";
-      ss << " */\n";
+std::string
+StrideEnvironment::generateCHeaderString(const std::string &domainName) const {
+  std::ostringstream ss;
+  std::string guardBase =
+      domainName.empty() ? "STRIDE_GENERATED" : toUpperSnake(domainName);
+  std::string guard = guardBase + "_H";
 
-      const auto &proto = initIt->second;
-      auto extArgs = proto->getExternalArgs();
-      auto inArgs = proto->getInArgs();
-      auto outArgs = proto->getOutArgs();
+  ss << "/* Auto-generated by Stride Compiler - Do Not Edit */\n";
+  ss << "#ifndef " << guard << "\n";
+  ss << "#define " << guard << "\n\n";
+  ss << "#include <stdint.h>\n";
+  ss << "#include <stdbool.h>\n";
+  ss << "#include <stddef.h>\n";
+  const bool hasDomainTable =
+      mStrideEnv.TheModule &&
+      mStrideEnv.TheModule->getGlobalVariable("stride_program_domains");
+  if (hasDomainTable) {
+    ss << "#include \"stride_domain_table.h\"\n";
+  }
+  ss << "\n";
+  ss << "#ifdef STRIDERUNTIME_STRING_H\n";
+  ss << "using StrideStringView = strd::StrideStringView;\n";
+  ss << "#elif !defined(STRIDE_STRING_VIEW_DEFINED)\n";
+  ss << "#define STRIDE_STRING_VIEW_DEFINED\n";
+  ss << "typedef struct StrideStringView {\n";
+  ss << "  const char *data;\n";
+  ss << "  int32_t length;\n";
+  ss << "} StrideStringView;\n";
+  ss << "#endif\n\n";
+  ss << "#ifdef __cplusplus\n";
+  ss << "extern \"C\" {\n";
+  ss << "#endif\n\n";
 
-      if (extArgs.empty() && inArgs.empty() && outArgs.empty()) {
-        ss << "void " << initFunc << "(void);\n\n";
-      } else {
-        ss << "void " << initFunc << "(";
-        bool first = true;
-        for (const auto &arg : extArgs) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          std::string typeName = llvmTypeToCType(arg.llvmType);
-          ss << typeName << "* " << arg.name;
-        }
-        ss << ");\n\n";
-      }
-    } else if (initLlvm) {
-      ss << "/**\n";
-      ss << " * @brief Initializes or resets the " << dom << " domain state.\n";
-      ss << " */\n";
-      if (initLlvm->arg_empty()) {
-        ss << "void " << initFunc << "(void);\n\n";
-      } else {
-        ss << "void " << initFunc << "(";
-        bool first = true;
-        for (const auto &arg : initLlvm->args()) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          ss << "void* " << arg.getName().str();
-        }
-        ss << ");\n\n";
-      }
-    }
+  auto strTyIt = mStrideEnv.typesMap.find(DataTypes::String);
+  llvm::Type *strTy =
+      (strTyIt != mStrideEnv.typesMap.end()) ? strTyIt->second : nullptr;
+  auto llvmTypeToCType = [&](llvm::Type *ty) -> std::string {
+    if (!ty)
+      return "double";
+    if (ty == strTy)
+      return "StrideStringView";
+    if (ty->isIntegerTy(1))
+      return "bool";
+    if (ty->isIntegerTy(8))
+      return "int8_t";
+    if (ty->isIntegerTy(16))
+      return "int16_t";
+    if (ty->isIntegerTy(32))
+      return "int32_t";
+    if (ty->isIntegerTy(64))
+      return "int64_t";
+    if (ty->isFloatTy())
+      return "float";
+    if (ty->isDoubleTy())
+      return "double";
+    return "double";
+  };
 
-    // 1b. Emit reset function prototype
-    auto resetIt = mStrideEnv.FunctionProtos.find(resetFunc);
-    auto *resetLlvm = mStrideEnv.TheModule
-                          ? mStrideEnv.TheModule->getFunction(resetFunc)
-                          : nullptr;
-    if (resetIt != mStrideEnv.FunctionProtos.end()) {
-      ss << "/**\n";
-      ss << " * @brief Resets the " << dom
-         << " domain state and runs onReset streams.\n";
-      ss << " */\n";
-      const auto &proto = resetIt->second;
-      auto extArgs = proto->getExternalArgs();
-      auto inArgs = proto->getInArgs();
-      auto outArgs = proto->getOutArgs();
-      if (extArgs.empty() && inArgs.empty() && outArgs.empty()) {
-        ss << "void " << resetFunc << "(void);\n\n";
-      } else {
-        ss << "void " << resetFunc << "(";
-        bool first = true;
-        for (const auto &arg : extArgs) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          std::string typeName = llvmTypeToCType(arg.llvmType);
-          ss << typeName << "* " << arg.name;
-        }
-        ss << ");\n\n";
-      }
-    } else if (resetLlvm) {
-      ss << "/**\n";
-      ss << " * @brief Resets the " << dom
-         << " domain state and runs onReset streams.\n";
-      ss << " */\n";
-      if (resetLlvm->arg_empty()) {
-        ss << "void " << resetFunc << "(void);\n\n";
-      } else {
-        ss << "void " << resetFunc << "(";
-        bool first = true;
-        for (const auto &arg : resetLlvm->args()) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          ss << "void* " << arg.getName().str();
-        }
-        ss << ");\n\n";
-      }
-    }
-
-    // 2. Emit process function prototype
-    auto procIt = mStrideEnv.FunctionProtos.find(processFunc);
-    auto *procLlvm = mStrideEnv.TheModule
-                         ? mStrideEnv.TheModule->getFunction(processFunc)
-                         : nullptr;
-    if (procIt != mStrideEnv.FunctionProtos.end()) {
-      const auto &proto = procIt->second;
-      auto extArgs = proto->getExternalArgs();
-
-      ss << "/**\n";
-      ss << " * @brief Executes one step of the " << dom << " domain.\n";
-      for (const auto &arg : extArgs) {
-        bool isOut = (outputNames.count(arg.name) > 0);
-        ss << " * @param[" << (isOut ? "out" : "in") << "] " << arg.name
-           << "\n";
-      }
-      ss << " */\n";
-
-      ss << "void " << processFunc << "(";
-      if (extArgs.empty()) {
-        ss << "void";
-      } else {
-        bool first = true;
-        for (const auto &arg : extArgs) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          bool isOut = (outputNames.count(arg.name) > 0);
-          std::string typeName = llvmTypeToCType(arg.llvmType);
-          if (isOut) {
-            ss << typeName << "* " << arg.name;
-          } else {
-            ss << "const " << typeName << "* " << arg.name;
-          }
-        }
-      }
-      ss << ");\n\n";
-    } else if (procLlvm) {
-      ss << "/**\n";
-      ss << " * @brief Executes one step of the " << dom << " domain.\n";
-      for (const auto &arg : procLlvm->args()) {
-        std::string argName = arg.getName().str();
-        bool isOut = (outputNames.count(argName) > 0);
-        ss << " * @param[" << (isOut ? "out" : "in") << "] " << argName << "\n";
-      }
-      ss << " */\n";
-
-      ss << "void " << processFunc << "(";
-      if (procLlvm->arg_empty()) {
-        ss << "void";
-      } else {
-        bool first = true;
-        for (const auto &arg : procLlvm->args()) {
-          if (!first)
-            ss << ", ";
-          first = false;
-          std::string argName = arg.getName().str();
-          bool isOut = (outputNames.count(argName) > 0);
-          std::string typeName = "double";
-          if (isOut) {
-            ss << typeName << "* " << argName;
-          } else {
-            ss << "const " << typeName << "* " << argName;
-          }
-        }
-      }
-      ss << ");\n\n";
-    }
+  const auto domains = hostDomains(domainName);
+  if (!domains.empty()) {
+    ss << HostInterface::headerSupport(domains);
+  }
+  for (const auto &domain : domains) {
+    ss << HostInterface::headerDomain(domain);
   }
 
   // Standalone functions if any

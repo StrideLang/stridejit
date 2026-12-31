@@ -107,7 +107,30 @@ TEST(StrideTestPerfTest, AnalyzerStats) {
   EXPECT_GT(stats.meanNs, 0.0);
   EXPECT_GE(stats.maxNs, stats.minNs);
   EXPECT_EQ(stats.iterations, 100);
+  // A call this short is timed in batches, so the clock is not most of it.
+  EXPECT_GT(stats.callsPerSample, 1u);
+  EXPECT_EQ(stats.totalCalls(), stats.iterations * stats.callsPerSample);
   stats.recordToGTest("BenchmarkTest");
+}
+
+// Per-call timing used to read ~25 ns whatever the work, because the two
+// clock reads around each call cost about that much. Ten times the work
+// must now measure as clearly more.
+TEST(StrideTestPerfTest, AnalyzerScalesWithWork) {
+  auto spin = [](int n) {
+    return [n]() {
+      volatile int x = 0;
+      for (int i = 0; i < n; ++i)
+        x += i;
+    };
+  };
+  auto small = PerfAnalyzer::profile(10, 200, spin(20));
+  auto large = PerfAnalyzer::profile(10, 200, spin(200));
+
+  ASSERT_GT(small.medianNs, 0.0);
+  EXPECT_GT(large.medianNs, 4.0 * small.medianNs)
+      << "small " << small.medianNs << " ns, large " << large.medianNs
+      << " ns, overhead " << small.overheadNs << " ns";
 }
 
 TEST(StrideTestMemoryTest, NoHeapAllocGuard) {
