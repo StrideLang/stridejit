@@ -1,4 +1,9 @@
 #include "gtest/gtest.h"
+#include <cmath>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
 
 // stridejit
 #include "stride/stridejit/strideenvironment.hpp"
@@ -1051,4 +1056,140 @@ TEST(JITNestedFunctionTest, CallsInsideStreamMembers) {
     EXPECT_DOUBLE_EQ(real("WholeArrayChained"), 2.0);
     EXPECT_EQ(integer("Wrapped"), wrapped[tick]) << "tick " << tick;
   }
+}
+
+namespace {
+
+// A program whose RootDomain takes In and gives Out, run one tick at a time.
+// Both are Real: single values, or arrays when a tick has several.
+struct RootProgram {
+  strd::StrideEnvironment env;
+  std::shared_ptr<void> state;
+  bool compiled{false};
+
+  explicit RootProgram(const std::string &fixture) {
+    compiled = env.generateIr(STRIDEJIT_TESTS_SOURCE_DIR + fixture) &&
+               env.compileInMemory();
+    if (compiled) {
+      state = env.allocateSharedState("RootDomain");
+      compiled = state != nullptr;
+    }
+  }
+
+  std::vector<double> tick(const std::vector<double> &in, int numOut) {
+    for (size_t i = 0; i < in.size(); ++i) {
+      EXPECT_TRUE(env.setStateVar(state.get(), "In", in[i],
+                                  index(int(i), int(in.size())),
+                                  "RootDomain"));
+    }
+    void *args[] = {state.get()};
+    env.invoke("RootDomain_process", args);
+    std::vector<double> out;
+    for (int i = 0; i < numOut; ++i) {
+      auto value = env.getStateVar<double>(state.get(), "Out",
+                                           index(i, numOut), "RootDomain");
+      EXPECT_TRUE(value.has_value());
+      out.push_back(value.value_or(std::nan("")));
+    }
+    return out;
+  }
+
+private:
+  static std::optional<int> index(int i, int size) {
+    return size > 1 ? std::optional<int>(i) : std::nullopt;
+  }
+};
+
+} // namespace
+
+// A module call is an operand of an expression
+TEST(JITNestedFunctionTest, ModuleCallInExpression) {
+  RootProgram program("module_call_in_expression.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{1.5}));
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{2.5}));
+}
+
+// A module call is a member of a list
+TEST(JITNestedFunctionTest, ModuleCallInList) {
+  RootProgram program("module_call_in_list.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{10.5}));
+  EXPECT_EQ(program.tick({}, 1), (std::vector<double>{20.5}));
+}
+
+// A list given to a single-value property makes one call per member
+// Disabled, compiler bug: "can't generate code for Source(...)" is logged, but
+// compiling succeeds and the outputs stay 0.
+TEST(JITNestedFunctionTest, DISABLED_PropertyListExpansion) {
+  RootProgram program("module_property_list_expansion.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({}, 2), (std::vector<double>{3, 5}));
+}
+
+// A comparison feeds a module's trigger input
+TEST(JITNestedFunctionTest, ComparisonToModuleTrigger) {
+  RootProgram program("comparison_to_module_trigger.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{7}));
+  EXPECT_EQ(program.tick({-1}, 1), (std::vector<double>{5}));
+}
+
+// A comparison of a module's array input triggers an inline reaction
+TEST(JITNestedFunctionTest, ArrayComparisonToReaction) {
+  RootProgram program("comparison_of_array_to_reaction.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({5, 2}, 1), (std::vector<double>{2}));
+  EXPECT_EQ(program.tick({1, 2}, 1), (std::vector<double>{1}));
+}
+
+// A property takes a constant, or a constant array, by name
+TEST(JITNestedFunctionTest, ConstantPropertiesByName) {
+  RootProgram program("module_constant_properties.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({2}, 2),
+            (std::vector<double>{(2.0 + 1.0) * 3.0 + 0.8, (2.0 + 1.0) * 3.0 + 0.8}));
+}
+
+// Every call of a module that holds a reaction has its own state
+TEST(JITNestedFunctionTest, CallsOfModuleWithReaction) {
+  RootProgram program("module_with_reaction_calls.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1, 1}, 3), (std::vector<double>{1, 1, 1}));
+  EXPECT_EQ(program.tick({1, 0}, 3), (std::vector<double>{2, 1, 2}));
+  EXPECT_EQ(program.tick({1, 1}, 3), (std::vector<double>{3, 2, 3}));
+}
+
+// A module gives a second output through a propertyOutputPort
+TEST(JITNestedFunctionTest, ModulePropertyOutput) {
+  RootProgram program("module_property_output.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({4}, 2), (std::vector<double>{6, 4}));
+  EXPECT_EQ(program.tick({-1}, 2), (std::vector<double>{1, -1}));
+}
+
+// A reaction in a module reads its own port's rate
+TEST(JITNestedFunctionTest, ReactionPortRate) {
+  RootProgram program("reaction_port_rate.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{10}));
+  EXPECT_EQ(program.tick({2}, 1), (std::vector<double>{20}));
+}
+
+// The same, with a port name the module doesn't have
+// Disabled, compiler bug: compiling fails ("Unknown port property name:
+// ScaledPort_rate"). The rate is only found under the module's port name.
+TEST(JITNestedFunctionTest, DISABLED_ReactionPortRateOwnName) {
+  RootProgram program("reaction_port_rate_own_name.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({1}, 1), (std::vector<double>{10}));
+  EXPECT_EQ(program.tick({2}, 1), (std::vector<double>{20}));
+}
+
+// Two calls of a module whose reaction updates its counter count on their own
+TEST(JITNestedFunctionTest, ModuleReactionCounterCalls) {
+  RootProgram program("module_reaction_counter_calls.stride");
+  ASSERT_TRUE(program.compiled);
+  EXPECT_EQ(program.tick({0}, 2), (std::vector<double>{1, 1}));
+  EXPECT_EQ(program.tick({0}, 2), (std::vector<double>{2, 2}));
 }

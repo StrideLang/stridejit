@@ -1,0 +1,24 @@
+# A list given to a single-value property makes one call per member
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [  ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Source {
+    ports: [
+        mainOutputPort OutputPort { entity: Output }
+        propertyInputPort LevelPort { name: "level" entity: Level }
+    ]
+    entities: [
+        signal Output { domain: OutputPort.domain type: Real }
+        signal Level { domain: OutputPort.domain type: Real }
+    ]
+    streams: [
+        Level >> Output;
+    ]
+}
+
+Source(level: [3.0, 5.0]) >> Out;
