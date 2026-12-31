@@ -51,6 +51,9 @@ struct TestRunResult {
     size_t heapAllocations{0};
     PerfMetrics perfMetrics;
     StatisticalMetrics statisticalMetrics;
+    // The test ran with subnormal numbers as zero (its domain's
+    // _FlushDenormals)
+    bool flushDenormals{false};
 };
 
 struct StateAccessor {
