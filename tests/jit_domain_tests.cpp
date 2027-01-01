@@ -1075,10 +1075,34 @@ TEST(JITAudioTest, ChannelProperty) {
   }
 }
 
+// A module that takes one value is called for each channel
+TEST(JITAudioTest, ArrayPerChannel) {
+  AudioDevice::run("audio_array_per_channel.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], AudioDevice::input(0, f) * 2.0) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], AudioDevice::input(1, f) * 2.0) << "frame " << f;
+  }
+}
+
+// One value goes to every channel, computed once per frame
+TEST(JITAudioTest, ArrayBroadcast) {
+  AudioDevice::run("audio_array_broadcast.stride", 2);
+  if (HasFatalFailure()) {
+    return;
+  }
+  for (int f = 0; f < int(AudioDevice::outputs.size()); ++f) {
+    const auto &out = AudioDevice::outputs[size_t(f)];
+    ASSERT_DOUBLE_EQ(out[0], 1 + f) << "frame " << f;
+    ASSERT_DOUBLE_EQ(out[1], 1 + f) << "frame " << f;
+  }
+}
+
 // A module's state lasts from frame to frame and across blocks
-// Disabled, compiler bug: the state isn't kept, so every frame gives 1. In
-// RootDomain it is kept.
-TEST(JITAudioTest, DISABLED_ModuleState) {
+TEST(JITAudioTest, ModuleState) {
   AudioDevice::run("audio_module_state.stride", 2);
   if (HasFatalFailure()) {
     return;
@@ -1091,8 +1115,7 @@ TEST(JITAudioTest, DISABLED_ModuleState) {
 }
 
 // A trigger or a switch resets a module's state: 1 to 9, then 1 again
-// Disabled, compiler bug: the state isn't kept, so every frame gives 1.
-TEST(JITAudioTest, DISABLED_ModuleStateReset) {
+TEST(JITAudioTest, ModuleStateReset) {
   AudioDevice::run("audio_module_reset.stride", 2);
   if (HasFatalFailure()) {
     return;

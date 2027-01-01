@@ -537,6 +537,29 @@ struct DomainRateExprAST : public ExprAST {
   }
 };
 
+// Keeps the state of a module's call in a global, which <domain>_reset sets to
+// its defaults
+void shareModuleState(const std::shared_ptr<FunctionNode> &func,
+                      const std::shared_ptr<DeclarationNode> &funcDecl,
+                      const std::string &domain, StrideCompiler &state) {
+  const auto *info = state.getStateStructInfo(func);
+  if (!info) {
+    info = state.getStateStructInfo(funcDecl);
+  }
+  if (!info || !info->structType) {
+    return;
+  }
+  llvm::Constant *initial =
+      info->defaultConstant ? info->defaultConstant
+                            : llvm::Constant::getNullValue(info->structType);
+  state.sharedModuleStateGlobals[func] = new llvm::GlobalVariable(
+      *state.TheModule, info->structType, false,
+      llvm::GlobalValue::InternalLinkage, initial,
+      "__shared_state_" + ASTQuery::getNodeName(func) + "_" +
+          std::to_string(state.m_idCounter++));
+  state.sharedModuleStateOwners[domain].push_back(func);
+}
+
 struct DirectFuncCallExprAST : public ExprAST {
   std::string FuncName;
   DirectFuncCallExprAST(std::string funcName)
@@ -3264,45 +3287,32 @@ bool StrideGenerator::processPreviousFunction(
                 std::static_pointer_cast<DeclarationNode>(node);
             // TODO is this code duplicated?
             if (resetNodeDecl->getEntityType() == "signal") {
-              auto typeNode = resetNodeDecl->getPropertyValue("type");
-              if (typeNode && typeNode->getNodeType() == AST::Entity) {
-                auto typeName =
-                    std::static_pointer_cast<EntityNode>(typeNode)->getName();
-                auto defaultNode = resetNodeDecl->getPropertyValue("default");
-                if (!defaultNode) {
-                  continue;
-                }
-                auto typeInfo = state.getDataTypeInfo(typeName);
-                if (typeInfo.isFloat() &&
-                    (defaultNode->getNodeType() == AST::Real ||
-                     defaultNode->getNodeType() == AST::Int)) {
-                  double defaultValue =
-                      std::static_pointer_cast<ValueNode>(defaultNode)
-                          ->toReal();
-                  auto varReal = std::make_unique<BinaryExprAST>(
-                      '=',
-                      std::make_unique<VariableExprAST>(
-                          resetNodeDecl->getName()),
-                      std::make_unique<RealExprAST>(defaultValue));
-                  Expressions.push_back(std::move(varReal));
-                } else if (typeInfo.isInteger() &&
-                           defaultNode->getNodeType() == AST::Int) {
-                  int64_t defaultValue =
-                      std::static_pointer_cast<ValueNode>(defaultNode)
-                          ->getIntValue();
-                  auto varInit = std::make_unique<BinaryExprAST>(
-                      '=',
-                      std::make_unique<VariableExprAST>(
-                          resetNodeDecl->getName()),
-                      std::make_unique<IntExprAST>(defaultValue));
-                  Expressions.push_back(std::move(varInit));
-                } else {
-                  assert(0 == 1);
-                }
-              } else {
-                assert(0 == 1);
+              // The assignment converts the value to the signal's type, which
+              // may not be declared
+              auto defaultNode = resetNodeDecl->getPropertyValue("default");
+              if (!defaultNode) {
+                continue;
               }
-
+              std::unique_ptr<ExprAST> value;
+              if (defaultNode->getNodeType() == AST::Real) {
+                value = std::make_unique<RealExprAST>(
+                    std::static_pointer_cast<ValueNode>(defaultNode)
+                        ->getRealValue());
+              } else if (defaultNode->getNodeType() == AST::Int) {
+                value = std::make_unique<IntExprAST>(
+                    std::static_pointer_cast<ValueNode>(defaultNode)
+                        ->getIntValue(),
+                    64);
+              } else {
+                LOG_ERROR() << "Trigger " << decl->getName()
+                            << " can't reset " << resetNodeDecl->getName()
+                            << " to " << defaultNode->toText() << std::endl;
+                continue;
+              }
+              Expressions.push_back(std::make_unique<BinaryExprAST>(
+                  '=',
+                  std::make_unique<VariableExprAST>(resetNodeDecl->getName()),
+                  std::move(value)));
             } else if (resetNodeDecl->getEntityType() == "switch" ||
                        resetNodeDecl->getEntityType() == "trigger") {
 
@@ -5614,23 +5624,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
                 func &&
                 state.sharedModuleStateGlobals.find(func) ==
                     state.sharedModuleStateGlobals.end()) {
-              const auto *calleeInfo = state.getStateStructInfo(func);
-              if (!calleeInfo) {
-                calleeInfo = state.getStateStructInfo(funcDecl);
-              }
-              if (calleeInfo && calleeInfo->structType) {
-                llvm::Constant *initConst =
-                    calleeInfo->defaultConstant
-                        ? calleeInfo->defaultConstant
-                        : llvm::Constant::getNullValue(calleeInfo->structType);
-                auto *gv = new llvm::GlobalVariable(
-                    *state.TheModule, calleeInfo->structType, false,
-                    llvm::GlobalValue::InternalLinkage, initConst,
-                    "__shared_state_" + funcDecl->getName() + "_" +
-                        std::to_string(state.m_idCounter++));
-                state.sharedModuleStateGlobals[func] = gv;
-                state.sharedModuleStateOwners[owningDomain].push_back(func);
-              }
+              shareModuleState(func, funcDecl, owningDomain, state);
             }
 
             auto callUsedPortProps =
@@ -5768,6 +5762,17 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
           if (state.doesNodeNeedState(callTypeTree)) {
             callexpr->calleeNeedsState = true;
             callexpr->funcInstance = func;
+            // A domain with no state of its own has nowhere to keep the
+            // module's, so it goes in a global. On the stack it would start
+            // again on every tick.
+            auto callingDomain =
+                ASTQuery::findDomainDeclaration(domainName, tree);
+            if (isTopLevelDomainStream && callingDomain &&
+                !state.doesDomainNeedState(callingDomain) &&
+                state.sharedModuleStateGlobals.find(func) ==
+                    state.sharedModuleStateGlobals.end()) {
+              shareModuleState(func, funcDecl, domainName, state);
+            }
           }
           if (newFuncDecl) {
             callexpr->callType = newFuncDecl->callType;
@@ -5931,6 +5936,60 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
   return generated;
 }
 
+namespace {
+// The entities a callable's body uses. A reaction or loop it calls gets the
+// entities around it as arguments, so the callable has to have them too.
+std::vector<ASTNode>
+entitiesUsedByCallable(const std::shared_ptr<DeclarationNode> &funcDecl,
+                       const ScopeStack &scope, const ASTNode &tree,
+                       std::set<const DeclarationNode *> &visited) {
+  if (!visited.insert(funcDecl.get()).second) {
+    return {};
+  }
+  auto used = ASTQuery::getUsedEntitiesInStreams(funcDecl);
+  for (const char *name : {"terminateWhen", "onExecution", "onTermination"}) {
+    auto node = funcDecl->getPropertyValue(name);
+    if (node && node->getNodeType() == AST::Entity) {
+      used.push_back(node);
+    }
+  }
+
+  auto funcType = ASTQuery::findTypeDeclaration(funcDecl, scope, tree);
+  if (!funcType || !ASTQuery::isDomainMember(funcType, scope, tree)) {
+    return used;
+  }
+  for (const auto &block :
+       ASTQuery::getContainedStreamEntities(funcDecl, scope, tree)) {
+    for (const auto &stream : block.streams) {
+      for (const auto &node : ASTQuery::getStreamNodes(stream)) {
+        if (!node || node->getNodeType() != AST::Function) {
+          continue;
+        }
+        auto callee = ASTQuery::findDeclarationForNode(node, scope, tree);
+        auto calleeType =
+            callee ? ASTQuery::findTypeDeclaration(callee, scope, tree)
+                   : nullptr;
+        if (!calleeType || !ASTQuery::isCallable(calleeType, scope, tree) ||
+            !ASTQuery::isDomainMember(calleeType, scope, tree)) {
+          continue;
+        }
+        const auto calleeEntities = ASTQuery::getModuleEntities(callee);
+        ScopeStack calleeScope = scope;
+        calleeScope.push_back({callee, calleeEntities});
+        for (const auto &entity :
+             entitiesUsedByCallable(callee, calleeScope, tree, visited)) {
+          if (!ASTQuery::findDeclarationForNode(
+                  entity, {{callee, calleeEntities}}, nullptr)) {
+            used.push_back(entity);
+          }
+        }
+      }
+    }
+  }
+  return used;
+}
+} // namespace
+
 bool StrideGenerator::resolveIOParamsFromDefinition(
     std::shared_ptr<DeclarationNode> funcDecl,
     std::shared_ptr<FunctionNode> funcInstance, ASTNode tree,
@@ -6005,17 +6064,9 @@ bool StrideGenerator::resolveIOParamsFromDefinition(
   }
 
   if (ioParamsResolved) {
-    auto usedEntities = ASTQuery::getUsedEntitiesInStreams(funcDecl);
-    auto termNode = funcDecl->getPropertyValue("terminateWhen");
-    if (termNode && termNode->getNodeType() == AST::Entity) {
-      usedEntities.push_back(termNode);
-    }
-    for (const char *trigger : {"onExecution", "onTermination"}) {
-      auto triggerNode = funcDecl->getPropertyValue(trigger);
-      if (triggerNode && triggerNode->getNodeType() == AST::Entity) {
-        usedEntities.push_back(triggerNode);
-      }
-    }
+    std::set<const DeclarationNode *> visited;
+    auto usedEntities =
+        entitiesUsedByCallable(funcDecl, functionScope, tree, visited);
     std::vector<std::string> seen;
     for (const auto &entity : usedEntities) {
       std::shared_ptr<DeclarationNode> outEntityDecl;

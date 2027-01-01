@@ -1,0 +1,49 @@
+# Inline reactions that read .previous of the entities around them
+
+use Desktop version 1.0
+
+module CountOn {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        switch Input { domain: OutputPort.domain }
+        signal Counter { type: Int default: 0 domain: OutputPort.domain }
+        signal Output { type: Int domain: OutputPort.domain }
+    ]
+    streams: [
+        Input >> reaction { Counter.previous + 1 >> Counter; };
+        Counter >> Output;
+    ]
+}
+
+module Double {
+    ports: [
+        mainOutputPort OutputPort { entity: Output }
+        propertyInputPort ValuePort { name: "value" entity: Value }
+    ]
+    entities: [
+        signal Value { type: Int default: 0 domain: OutputPort.domain }
+        signal Output { type: Int domain: OutputPort.domain }
+    ]
+    streams: [ Value * 2 >> Output; ]
+}
+
+switch Gate { default: off }
+signal Count { type: Int default: 0 }
+signal X { type: Int default: 3 }
+signal Seen { type: Int default: 0 }
+signal Arr[2] { type: Int default: 1 }
+signal Twice { type: Int default: 1 }
+
+Gate >> CountOn() >> Count;
+
+# The value X held entering the tick, above the stream that writes it
+Gate >> reaction { X.previous >> Seen; };
+X.previous + 10 >> X;
+
+Gate >> reaction { Arr.previous[1] + 5 >> Arr[1]; };
+
+# A call in the same expression
+Gate >> reaction { Double(value: Twice.previous) + 1 >> Twice; };

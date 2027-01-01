@@ -724,15 +724,32 @@ void StrideCompiler::createGlobal(std::shared_ptr<DeclarationNode> globalDecl) {
     }
   }
   llvm::Constant *Initializer = nullptr;
-  auto valProp = globalDecl->getPropertyValue("value");
+  // `value` as written: the one the schema fills in must not hide `default`
+  ASTNode valProp;
+  for (const auto &property : globalDecl->getProperties()) {
+    if (property->getName() == "value" &&
+        !property->getCompilerProperty("defaultFilled")) {
+      valProp = property->getValue();
+    }
+  }
   if (!valProp) {
     valProp = globalDecl->getPropertyValue("default");
+  }
+  if (!valProp) {
+    valProp = globalDecl->getPropertyValue("value");
   }
   if (!Initializer && Type->isArrayTy()) {
     Initializer = llvm::ConstantAggregateZero::get(Type);
   }
   if (valProp) {
-    if (valProp->getNodeType() == AST::Int) {
+    if (Type->isArrayTy() && (valProp->getNodeType() == AST::Int ||
+                              valProp->getNodeType() == AST::Real ||
+                              valProp->getNodeType() == AST::Switch)) {
+      // One value for every element
+      if (auto *filled = makeDefaultConstant(valProp, Type)) {
+        Initializer = filled;
+      }
+    } else if (valProp->getNodeType() == AST::Int) {
       int64_t v = std::static_pointer_cast<ValueNode>(valProp)->getIntValue();
       if (Type->isIntegerTy(32)) {
         Initializer = llvm::ConstantInt::get(Type, static_cast<int32_t>(v));

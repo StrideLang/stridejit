@@ -1,0 +1,16 @@
+# One value goes to all the audio outputs, and is computed once per frame
+use Desktop version 1.0
+
+module CountFrames {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        signal Output { domain: OutputPort.domain }
+        signal Value { domain: OutputPort.domain default: 0.0 }
+    ]
+    streams: [
+        Value + 1.0 >> Value;
+        Value >> Output;
+    ]
+}
+
+CountFrames() >> AudioOut;

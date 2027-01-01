@@ -1,0 +1,23 @@
+# A module that takes one value is called for each element of an array, and
+# each call writes its own element of the array it goes to
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [ signal In[2] { domain: RootDomain type: Real } ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module Double {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [
+        signal Input { domain: OutputPort.domain type: Real }
+        signal Output { domain: OutputPort.domain type: Real }
+    ]
+    streams: [ Input * 2.0 >> Output; ]
+}
+
+In >> Double() >> Out;

@@ -1,0 +1,41 @@
+# A switch resets the state of its module at the start of the next tick, and a
+# trigger as soon as it is written. The signals have no declared type.
+_domainDefinition RootDomain {
+    framework: _DesktopFramework
+    rate: -1
+    inputs: [  ]
+    outputs: [ signal Out[2] { domain: RootDomain type: Real } ]
+    domainFunctionCode: ''
+}
+
+module CountTrigger {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        trigger Reset { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+        signal Value { domain: OutputPort.domain default: 1 reset: Reset }
+    ]
+    streams: [
+        Value >> Output;
+        Value + 1 >> Value;
+        [Value, 4] >> Equal() >> Reset;
+    ]
+}
+
+# Count sorts before Reset, the switch that resets it
+module CountSwitch {
+    ports: [ mainOutputPort OutputPort { entity: Output } ]
+    entities: [
+        switch Reset { domain: OutputPort.domain }
+        signal Output { domain: OutputPort.domain }
+        signal Count { domain: OutputPort.domain default: 1 reset: Reset }
+    ]
+    streams: [
+        Count >> Output;
+        Count + 1 >> Count;
+        [Count, 4] >> Equal() >> Reset;
+    ]
+}
+
+CountTrigger() >> Out[0];
+CountSwitch() >> Out[1];
