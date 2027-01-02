@@ -382,10 +382,19 @@ StrideCompiler::CreateEntryBlockAlloca(llvm::Function *TheFunction,
 
 StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
     const std::vector<std::variant<size_t, std::string>> &indices,
-    uint64_t arraySize, const std::string &indexDataType) {
+    const llvm::Value *basePtr, uint64_t arraySize,
+    const std::string &indexDataType) {
   CheckedIndex result;
   if (indices.empty()) {
     return result;
+  }
+  llvm::Value *size = arraySize > 0 ? Builder->getInt64(arraySize) : nullptr;
+  if (!size) {
+    auto known = argumentArraySizes.find(basePtr);
+    if (known != argumentArraySizes.end()) {
+      size = Builder->CreateZExtOrTrunc(known->second, Builder->getInt64Ty(),
+                                        "array_size");
+    }
   }
   const auto &idx = indices[0];
   if (const size_t *intIdx = std::get_if<size_t>(&idx)) {
@@ -395,6 +404,10 @@ StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
     }
     result.index =
         llvm::ConstantInt::get(*TheContext, llvm::APInt(64, *intIdx));
+    if (boundsCheck && size && arraySize == 0) {
+      result.inBounds =
+          Builder->CreateICmpULT(result.index, size, "idx_in_bounds");
+    }
     return result;
   }
 
@@ -440,10 +453,10 @@ StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
       }
     }
     result.index = indexVal;
-    if (boundsCheck && arraySize > 0 && indexVal &&
+    if (boundsCheck && size && indexVal &&
         indexVal->getType()->isIntegerTy()) {
-      result.inBounds = Builder->CreateICmpULT(
-          indexVal, Builder->getInt64(arraySize), "idx_in_bounds");
+      result.inBounds =
+          Builder->CreateICmpULT(indexVal, size, "idx_in_bounds");
     }
   }
   return result;
@@ -453,7 +466,7 @@ std::vector<llvm::Value *> StrideCompiler::resolveGepIndices(
     const std::vector<std::variant<size_t, std::string>> &indices,
     const std::string &indexDataType) {
   std::vector<llvm::Value *> idxList;
-  auto checked = resolveCheckedIndex(indices, 0, indexDataType);
+  auto checked = resolveCheckedIndex(indices, nullptr, 0, indexDataType);
   if (checked.index) {
     idxList.push_back(checked.index);
   }
@@ -473,7 +486,7 @@ llvm::Value *StrideCompiler::createCheckedArrayLoad(
           ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
           : 0;
   CheckedIndex checked =
-      resolveCheckedIndex(indices, arraySize, indexDataType);
+      resolveCheckedIndex(indices, basePtr, arraySize, indexDataType);
   if (!checked.index) {
     return createVarLoad(elemType, basePtr, varName, varName);
   }
@@ -532,7 +545,7 @@ void StrideCompiler::createCheckedArrayStore(
           ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
           : 0;
   CheckedIndex checked =
-      resolveCheckedIndex(indices, arraySize, indexDataType);
+      resolveCheckedIndex(indices, basePtr, arraySize, indexDataType);
   if (!checked.index) {
     createVarStore(valToStore, basePtr, varName);
     return;
@@ -588,7 +601,7 @@ llvm::Value *StrideCompiler::createCheckedElementPtr(
           ? static_cast<llvm::ArrayType *>(arrayOrElemType)->getNumElements()
           : 0;
   CheckedIndex checked =
-      resolveCheckedIndex(indices, arraySize, indexDataType);
+      resolveCheckedIndex(indices, basePtr, arraySize, indexDataType);
   if (!checked.index) {
     return basePtr;
   }
@@ -1138,7 +1151,7 @@ void StrideCompiler::commitStringWrite(
   }
   const uint64_t arraySize = varType->getArrayNumElements();
   CheckedIndex checked =
-      resolveCheckedIndex(indices, arraySize, indexDataType);
+      resolveCheckedIndex(indices, var.first, arraySize, indexDataType);
   if (!checked.index || !checked.index->getType()->isIntegerTy() ||
       checked.staticallyOutOfBounds) {
     return;

@@ -834,8 +834,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
   for (const auto &node : tree->getChildren()) {
     if (node->getNodeType() == AST::Declaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         if (auto execProp = decl->getPropertyValue("execution")) {
           bool isIsr = false;
           if (auto origin = execProp->getCompilerProperty("resolvedFrom")) {
@@ -965,8 +964,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
   for (const auto &node : tree->getChildren()) {
     if (node->getNodeType() == AST::Declaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         auto smList = decl->getPropertyValue("stateMachines");
         if (smList && smList->getNodeType() == AST::List &&
             !smList->getChildren().empty()) {
@@ -984,8 +982,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
           continue;
         }
         auto decl = std::static_pointer_cast<DeclarationNode>(node);
-        if (decl->getEntityType() != "_domainDefinition" &&
-            decl->getEntityType() != "gameDefinition") {
+        if (!ASTQuery::isDomain(decl)) {
           continue;
         }
         const std::string domName = decl->getName();
@@ -1099,8 +1096,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
   for (const auto &node : tree->getChildren()) {
     if (node->getNodeType() == AST::Declaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         std::string domName = decl->getName();
         for (const char *listPropName : {"preSubdomains", "postSubdomains"}) {
           auto subList = decl->getPropertyValue(listPropName);
@@ -1883,8 +1879,7 @@ void StrideGenerator::compile(ASTNode tree, ScopeStack &scope,
   for (const auto &node : tree->getChildren()) {
     if (node->getNodeType() == AST::Declaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if ((decl->getEntityType() == "_domainDefinition" ||
-           decl->getEntityType() == "gameDefinition") &&
+      if (ASTQuery::isDomain(decl) &&
           PioEncoder::isPioDomain(decl, tree)) {
         auto prog = PioEncoder::compileDomain(decl, tree, nullptr);
         PioEncoder::emitGlobals(prog, state);
@@ -2267,6 +2262,7 @@ std::vector<std::unique_ptr<ExprAST>> StrideGenerator::generateStreamsForNodes(
     const std::vector<ASTNode> &nodes, ScopeStack scope, StrideCompiler &state,
     const std::string &targetDomain) {
   std::vector<std::unique_ptr<ExprAST>> result;
+  const std::string rootDomain = ASTQuery::getRootDomainName(state.m_tree);
   for (const auto &node : nodes) {
     if (node->getNodeType() == AST::Stream) {
       auto stream = std::static_pointer_cast<StreamNode>(node);
@@ -2274,7 +2270,7 @@ std::vector<std::unique_ptr<ExprAST>> StrideGenerator::generateStreamsForNodes(
       for (auto &domainCode : code) {
         if (targetDomain.empty() || domainCode.first.empty() ||
             domainCode.first == targetDomain ||
-            domainCode.first == "RootDomain") {
+            domainCode.first == rootDomain) {
           for (const auto &f : domainCode.second.functions) {
             f->codegen(state);
           }
@@ -2496,7 +2492,7 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
         const std::string et = decl->getEntityType();
         if (et == "state" || et == "stateMachine" || et == "transition" ||
             et == "reaction" || et == "loop" ||
-            et == "_domainDefinition" || et == "gameDefinition") {
+            ASTQuery::isDomain(decl)) {
           return declReportsStatus(decl);
         }
         return false;
@@ -2675,8 +2671,7 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
                     if (n->getNodeType() == AST::Declaration) {
                       auto otherDecl =
                           std::static_pointer_cast<DeclarationNode>(n);
-                      if (otherDecl->getEntityType() == "_domainDefinition" ||
-                          otherDecl->getEntityType() == "gameDefinition") {
+                      if (ASTQuery::isDomain(otherDecl)) {
                         if (ASTQuery::getParentDomain(otherDecl->getName(),
                                                           tree) == dName) {
                           isSharedMemorySignal = true;
@@ -2722,8 +2717,7 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
     if (node->getNodeType() == AST::Declaration ||
         node->getNodeType() == AST::ArrayDeclaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         auto stagesProp = decl->getCompilerProperty("streamStages");
         if (stagesProp && stagesProp->getNodeType() == AST::List) {
           double domRate = ASTQuery::getDomainDefaultRate(decl);
@@ -2871,7 +2865,9 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
               break;
             }
           }
-          if (domainName.empty()) domainName = "RootDomain";
+          if (domainName.empty()) {
+            domainName = ASTQuery::getRootDomainName(tree);
+          }
         }
         if (prev == nullptr && next != nullptr) {
           std::string nextDomain = CodeAnalysis::getNodeDomainName(next, scope, tree);
@@ -2929,8 +2925,7 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
     if (node->getNodeType() == AST::Declaration ||
         node->getNodeType() == AST::ArrayDeclaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         auto stagesProp = decl->getCompilerProperty("streamStages");
         if (stagesProp && stagesProp->getNodeType() == AST::List) {
           double domRate = ASTQuery::getDomainDefaultRate(decl);
@@ -3079,8 +3074,7 @@ StrideGenerator::generateCodeForTree(ASTNode tree, ScopeStack &scope,
     } else if (node->getNodeType() == AST::Declaration ||
                node->getNodeType() == AST::ArrayDeclaration) {
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
-      if (decl->getEntityType() == "_domainDefinition" ||
-          decl->getEntityType() == "gameDefinition") {
+      if (ASTQuery::isDomain(decl)) {
         generatedIRCode.domainGeneratedCode[decl->getName()];
       }
       if (decl->getEntityType() == "constant" &&
@@ -3976,7 +3970,7 @@ StrideGenerator::createStreamCode(std::shared_ptr<StreamNode> stream,
         domainName = getSleepTargetDomain(current);
       }
       if (domainName.empty()) {
-        domainName = "RootDomain";
+        domainName = ASTQuery::getRootDomainName(tree);
       }
     }
     if (isTopLevelDomainStream && prev == nullptr && next != nullptr) {
@@ -5990,6 +5984,57 @@ entitiesUsedByCallable(const std::shared_ptr<DeclarationNode> &funcDecl,
 }
 } // namespace
 
+namespace {
+// The argument a callable gets for an entity: its type and, for an array
+// whose declaration gives a constant size, how many elements it has. An
+// array as large as its port (Input[InputPort.size]) gets its size from the
+// caller, in the argument for that property.
+PrototypeArg entityArgument(const std::shared_ptr<DeclarationNode> &decl,
+                            llvm::Type *type, const ScopeStack &scope,
+                            const ASTNode &tree) {
+  PrototypeArg arg{ASTQuery::getNodeName(decl), type};
+  if (decl->getNodeType() != AST::ArrayDeclaration) {
+    return arg;
+  }
+  auto array = std::static_pointer_cast<ArrayNode>(decl->getArrayIndex());
+  if (!array || !array->index()) {
+    return arg;
+  }
+  const auto &sizes = array->index()->getChildren();
+  if (sizes.size() == 1 && sizes[0] &&
+      sizes[0]->getNodeType() == AST::MemberAccess) {
+    auto access = std::static_pointer_cast<MemberAccessNode>(sizes[0]);
+    if (access->getPropertyName() == "size") {
+      arg.arraySizeArgument = access->getEntity() + "_size";
+      return arg;
+    }
+  }
+  std::function<bool(const ASTNode &)> usesPort = [&](const ASTNode &node) {
+    if (!node) {
+      return false;
+    }
+    if (node->getNodeType() == AST::MemberAccess) {
+      return true;
+    }
+    for (const auto &child : node->getChildren()) {
+      if (usesPort(child)) {
+        return true;
+      }
+    }
+    return false;
+  };
+  if (usesPort(array->index())) {
+    return arg;
+  }
+  std::vector<LangError> errors;
+  const int size = ASTQuery::getEntityDeclaredSize(decl, scope, tree, &errors);
+  if (errors.empty() && size > 0) {
+    arg.arraySize = static_cast<uint64_t>(size);
+  }
+  return arg;
+}
+} // namespace
+
 bool StrideGenerator::resolveIOParamsFromDefinition(
     std::shared_ptr<DeclarationNode> funcDecl,
     std::shared_ptr<FunctionNode> funcInstance, ASTNode tree,
@@ -6041,14 +6086,14 @@ bool StrideGenerator::resolveIOParamsFromDefinition(
           }
           if (portTypeStr == "mainInputPort") {
             tempIn.push_back(
-                PrototypeArg{ASTQuery::getNodeName(entityDecl), type});
+                entityArgument(entityDecl, type, functionScope, tree));
           } else if (portTypeStr == "mainOutputPort") {
             tempOut.push_back(
-                PrototypeArg{ASTQuery::getNodeName(entityDecl), type});
+                entityArgument(entityDecl, type, functionScope, tree));
           } else if (portTypeStr == "propertyInputPort" ||
                      portTypeStr == "propertyOutputPort") {
             tempProperties.push_back(
-                PrototypeArg{ASTQuery::getNodeName(entityDecl), type});
+                entityArgument(entityDecl, type, functionScope, tree));
           }
         }
       }
@@ -6082,7 +6127,8 @@ bool StrideGenerator::resolveIOParamsFromDefinition(
             auto type = state.getLLVMTypeForCodegenEntity(
                 outEntityDecl, funcDecl, funcInstance);
             if (type) {
-              PrototypeArg arg{entityName, type};
+              PrototypeArg arg =
+                  entityArgument(outEntityDecl, type, functionScope, tree);
               auto funcType =
                   ASTQuery::findTypeDeclaration(funcDecl, functionScope, tree);
               bool isDomainMember =
@@ -6222,7 +6268,7 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
         auto type =
             state.getLLVMTypeForCodegenEntity(decl, funcDecl, funcInstance);
         InParams.push_back(
-            PrototypeArg{ASTQuery::getNodeName(var.first), type});
+            entityArgument(decl, type, functionScope, tree));
       }
 
       for (const auto &var : nodeTree->output) {
@@ -6230,7 +6276,7 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
         auto type =
             state.getLLVMTypeForCodegenEntity(decl, funcDecl, funcInstance);
         OutParams.push_back(
-            PrototypeArg{ASTQuery::getNodeName(var.first), type});
+            entityArgument(decl, type, functionScope, tree));
       }
 
       auto fallbackFuncType =
@@ -6260,7 +6306,7 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
           usedInternalVariables.push_back(decl);
         } else {
           ExternalParams.push_back(
-              PrototypeArg{ASTQuery::getNodeName(var.first), type});
+              entityArgument(decl, type, functionScope, tree));
         }
       }
 
@@ -6276,7 +6322,7 @@ std::unique_ptr<FunctionAST> StrideGenerator::createFunctionDeclaration(
           auto type =
               state.getLLVMTypeForCodegenEntity(decl, funcDecl, funcInstance);
           ExternalParams.push_back(
-              PrototypeArg{ASTQuery::getNodeName(var.first), type});
+              entityArgument(decl, type, functionScope, tree));
         } else if (var.first->getNodeType() == AST::MemberAccess) {
           // Port properties are added in a separate pass
           // TODO move this pass here?

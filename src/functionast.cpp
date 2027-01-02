@@ -321,6 +321,7 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
 
   // Record the function arguments in the NamedValues map.
   state.NamedValues.clear();
+  state.argumentArraySizes.clear();
   state.PortEntityMap.clear();
   // Transfer ownership of the prototype to the FunctionProtos map, but keep a
   // reference to it for use below.
@@ -379,6 +380,21 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       argNames += ", ";
     }
     argNames += std::string(Arg.getName());
+  }
+  // The arrays whose size another argument brings
+  const auto usedArgs = P.getUsedArgs();
+  for (size_t argIndex = 0;
+       argIndex < usedArgs.size() && argIndex < TheFunction->arg_size();
+       ++argIndex) {
+    const auto &sizeName = usedArgs[argIndex]->arraySizeArgument;
+    if (sizeName.empty()) {
+      continue;
+    }
+    for (auto &Arg : TheFunction->args()) {
+      if (Arg.getName() == sizeName && Arg.getType()->isIntegerTy()) {
+        state.argumentArraySizes[TheFunction->getArg(argIndex)] = &Arg;
+      }
+    }
   }
   if (Logger::isDebugEnabled()) {
     std::string where = !relativeFilename.empty()
@@ -1925,28 +1941,28 @@ char PrototypeAST::getOperatorName() const {
   return Name[Name.size() - 1];
 }
 
-std::vector<llvm::Type *> PrototypeAST::getUsedArgsTypes() const {
-  std::vector<llvm::Type *> ProtoArguments;
+std::vector<const PrototypeArg *> PrototypeAST::getUsedArgs() const {
+  std::vector<const PrototypeArg *> used;
+  for (const auto *args : {&OutArgs, &InArgs, &PropertyArgs,
+                           &InternalPersistentArgs, &ExternalArgs,
+                           &UsedPortProperties}) {
+    for (const auto &arg : *args) {
+      used.push_back(&arg);
+    }
+  }
+  return used;
+}
 
-  for (const auto &arg : OutArgs) {
-    ProtoArguments.emplace_back(arg.llvmType);
+std::vector<llvm::Type *> PrototypeAST::getUsedArgsTypes() const {
+  std::vector<llvm::Type *> types;
+  for (const auto *arg : getUsedArgs()) {
+    const bool isSizedArray =
+        arg->arraySize > 0 && arg->llvmType && !arg->llvmType->isArrayTy();
+    types.push_back(isSizedArray
+                        ? llvm::ArrayType::get(arg->llvmType, arg->arraySize)
+                        : arg->llvmType);
   }
-  for (const auto &arg : InArgs) {
-    ProtoArguments.emplace_back(arg.llvmType);
-  }
-  for (const auto &arg : PropertyArgs) {
-    ProtoArguments.emplace_back(arg.llvmType);
-  }
-  for (const auto &arg : InternalPersistentArgs) {
-    ProtoArguments.emplace_back(arg.llvmType);
-  }
-  for (const auto &arg : ExternalArgs) {
-    ProtoArguments.emplace_back(arg.llvmType);
-  }
-  for (const auto &arg : UsedPortProperties) {
-    ProtoArguments.emplace_back(arg.llvmType);
-  }
-  return ProtoArguments;
+  return types;
 }
 
 llvm::Value *func(llvm::Value *value, std::optional<llvm::Type *> type,

@@ -1,5 +1,7 @@
 #include "gtest/gtest.h"
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 
 #include "stride/stridejit/strideenvironment.hpp"
 
@@ -433,3 +435,64 @@ TEST(JITStreamTest, LogicalComparisonOperations) {
 }
 
 } // namespace
+
+// A stream below a call sees what the call wrote, in the same tick, also when
+// a reaction or a loop wrote it; one above it sees the last tick's.
+TEST(JITStreamTest, StreamsSeeWhatReactionsAndLoopsAboveThemWrote) {
+  const std::string path = "temp_jit_stream_effects.stride";
+  {
+    std::ofstream out(path);
+    out << R"(
+use Desktop version 1.0
+
+signal A { type: Int domain: RootDomain default: 1 }
+signal B { type: Int domain: RootDomain default: 0 }
+signal X { type: Int domain: RootDomain default: 0 }
+signal Above { type: Int domain: RootDomain default: -1 }
+signal Y { type: Int domain: RootDomain default: 0 }
+signal V { type: Int domain: RootDomain default: 0 }
+signal W { type: Int domain: RootDomain default: 0 }
+signal Count { type: Int domain: RootDomain default: 0 }
+switch Big { domain: RootDomain default: off }
+reaction SetX { streams: [ 5 >> X; ] }
+loop SetV {
+    ports: [ mainOutputPort OutputPort { entity: Ran } ]
+    entities: [
+        signal Ran { default: 1 type: Int reset: Reset }
+        switch Done { default: off }
+        trigger Reset {}
+    ]
+    onExecution: Reset
+    terminateWhen: Done
+    streams: [ 7 >> V; on >> Done; ]
+}
+
+A + 1 >> B;
+[B, 1] >> Greater() >> Big;
+X >> Above;
+Big >> SetX();
+X >> Y;
+SetV() >> Count;
+V >> W;
+)";
+  }
+  strd::StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+  auto value = [&](const char *name) {
+    return strenv
+        .getStateVar<int32_t>(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-99);
+  };
+  EXPECT_EQ(strenv.invoke("RootDomain_process", args), 0);
+  EXPECT_EQ(value("Above"), 0);
+  EXPECT_EQ(value("Y"), 5);
+  EXPECT_EQ(value("W"), 7);
+  EXPECT_EQ(strenv.invoke("RootDomain_process", args), 0);
+  EXPECT_EQ(value("Above"), 5);
+}

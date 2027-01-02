@@ -4668,8 +4668,7 @@ StrideEnvironment::programDomains() const {
       }
       auto decl = std::static_pointer_cast<DeclarationNode>(node);
       const std::string &type = decl->getEntityType();
-      if ((type == "_domainDefinition" || type == "domain" ||
-           type == "gameDefinition") &&
+      if ((ASTQuery::isDomain(decl) || type == "domain") &&
           seen.insert(decl->getName()).second) {
         decls.push_back(decl);
       }

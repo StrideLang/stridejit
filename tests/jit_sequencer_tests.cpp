@@ -359,6 +359,39 @@ sequencer TimerSeq {
   EXPECT_EQ(fix.get<int32_t>("TimerOut"), 84);
 }
 
+// Which domain that is, is the sequencer's timerDomain: its name means nothing
+// to the compiler
+TEST(JitSequencerTest, TimerBackendRunsInItsTimerDomain) {
+  SequencerFixture fix;
+  const std::string src = R"(
+_domainDefinition OwnTimer {
+    framework: _DesktopFramework
+    rate: 1000
+    inputs: []
+    outputs: [ signal TimerOut { domain: OwnTimer type: Int default: 0 } ]
+    domainFunctionCode: ''
+}
+constant Times[2] { value: [0.0, 0.002] type: Real }
+constant Vals[2]  { value: [42, 84] type: Int }
+
+sequencer TimerSeq {
+    timerDomain: OwnTimer
+    times: Times
+    parameters: [Vals]
+    backend: Sequencer::Timer
+    onEvent: [
+        TimerSeq.params[0] >> TimerOut;
+    ]
+}
+)";
+  ASSERT_TRUE(fix.compileSource("timer_own_domain", src, "OwnTimer"));
+  fix.process(); // t=0.000 -> 42
+  EXPECT_EQ(fix.get<int32_t>("TimerOut"), 42);
+  fix.process(); // t=0.001
+  fix.process(); // t=0.002 -> 84
+  EXPECT_EQ(fix.get<int32_t>("TimerOut"), 84);
+}
+
 TEST(JitSequencerTest, TimerBackendWithClockAndNextDelay) {
   SequencerFixture fix;
   const std::string src = R"(

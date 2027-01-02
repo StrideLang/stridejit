@@ -378,18 +378,24 @@ public:
   // and STRIDE_STATUS_OUT_OF_RANGE is ORed into the domain's status word.
   bool boundsCheck{true};
 
+  // How many elements an array argument has, when another argument of the
+  // function being generated brings it (Input[InputPort.size])
+  std::map<const llvm::Value *, llvm::Value *> argumentArraySizes;
+
   struct CheckedIndex {
     llvm::Value *index{nullptr};    // i64 index for GEP, or nullptr if empty
     llvm::Value *inBounds{nullptr}; // i1 predicate when runtime check needed
     bool staticallyOutOfBounds{false};
   };
 
-  /// Resolves indices[0] for an array of arraySize elements (0 if unknown),
+  /// Resolves indices[0] for the array at basePtr of arraySize elements (0:
+  /// argumentArraySizes may have it, or it is unknown),
   /// widening signed indices with SExt and unsigned indices with ZExt to i64
   /// and emitting a single unsigned `icmp ult` bounds check when needed.
   CheckedIndex resolveCheckedIndex(
       const std::vector<std::variant<size_t, std::string>> &indices,
-      uint64_t arraySize, const std::string &indexDataType = "");
+      const llvm::Value *basePtr, uint64_t arraySize,
+      const std::string &indexDataType = "");
 
   /// Resolves a variable's array index (constant or named scalar) into an
   /// integer LLVM Value suitable for GEP, converting floating-point indices

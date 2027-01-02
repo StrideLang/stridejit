@@ -42,6 +42,13 @@ struct PrototypeArg {
   llvm::Type *llvmType;
   std::string property; // If port property, this is not empty
   DefaultVariant defaultValue;
+  // How many elements an array has, when its declaration says: the argument
+  // is only a pointer, so its indices can't be checked without this. 0 for
+  // anything else.
+  uint64_t arraySize = 0;
+  // The argument that brings the size instead, for an array as large as what
+  // is connected to its port: "InputPort_size" for Input[InputPort.size]
+  std::string arraySizeArgument = {};
 };
 
 enum class CallableType {
@@ -108,7 +115,11 @@ public:
   char getOperatorName() const;
   unsigned getBinaryPrecedence() const { return Precedence; }
 
+  // Each argument's type: what its pointer points to, so an array whose size
+  // is known has an array type
   std::vector<llvm::Type *> getUsedArgsTypes() const;
+  // The same arguments, in order
+  std::vector<const PrototypeArg *> getUsedArgs() const;
   const std::vector<PrototypeArg> &getInArgs() const { return InArgs; }
   const std::vector<PrototypeArg> &getOutArgs() const { return OutArgs; }
   const std::vector<PrototypeArg> &getPropertyArgs() const {

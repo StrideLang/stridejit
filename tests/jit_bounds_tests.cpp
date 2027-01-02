@@ -457,3 +457,149 @@ on >> WriteLocal(index: Idx) >> Out;
     EXPECT_TRUE(outside.outOfRange);
   }
 }
+
+namespace {
+// Runs `source`, whose RootDomain reads Idx, for indices inside and outside
+// Arr[4]: Guard, next to it in memory, must never change or be read.
+void expectOuterArrayChecked(const std::string &name, const std::string &body,
+                             int32_t inRangeOut) {
+  const std::string path = writeTempStride(name, R"(
+use Desktop version 1.0
+
+signal Guard { default: 222 type: Int domain: RootDomain }
+signal Arr[4] { default: [10, 20, 30, 40] type: Int domain: RootDomain }
+signal Guard2 { default: 333 type: Int domain: RootDomain }
+signal Idx { default: 0 type: Int domain: RootDomain }
+signal Out { default: -1 type: Int domain: RootDomain }
+)" + body);
+  StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *state = statePtr.get();
+  void *args[] = {state};
+  strenv.invoke("RootDomain_init", args);
+  auto value = [&](const char *name, std::optional<int> index = std::nullopt) {
+    return strenv.getStateVar<int32_t>(state, name, index, "RootDomain")
+        .value_or(-1);
+  };
+
+  auto inRange = runWithIndex(strenv, state, 2);
+  EXPECT_EQ(inRange.out, inRangeOut);
+  EXPECT_FALSE(inRange.outOfRange);
+  const int32_t element2 = value("Arr", 2);
+
+  for (int32_t index : {4, 5, 100, 100000000, -1, -5}) {
+    SCOPED_TRACE(index);
+    auto outside = runWithIndex(strenv, state, index);
+    EXPECT_EQ(outside.out, 0);
+    EXPECT_TRUE(outside.outOfRange);
+    EXPECT_EQ(value("Guard"), 222);
+    EXPECT_EQ(value("Guard2"), 333);
+    EXPECT_EQ(value("Arr", 0), 10);
+    EXPECT_EQ(value("Arr", 1), 20);
+    EXPECT_EQ(value("Arr", 2), element2);
+    EXPECT_EQ(value("Arr", 3), 40);
+  }
+}
+} // namespace
+
+// An array declared outside a reaction or a loop reaches it as a pointer, and
+// is checked there like anywhere else
+TEST(JITBoundsTest, ReactionChecksOuterArrays) {
+  expectOuterArrayChecked("temp_jit_bounds_reaction_outer.stride", R"(
+reaction Touch {
+    streams: [
+        99 >> Arr[Idx];
+        Arr[Idx] >> Out;
+    ]
+}
+on >> Touch();
+)",
+                          99);
+}
+
+TEST(JITBoundsTest, NestedReactionChecksOuterArrays) {
+  expectOuterArrayChecked("temp_jit_bounds_reaction_nested.stride", R"(
+reaction Inner {
+    streams: [
+        99 >> Arr[Idx];
+        Arr[Idx] >> Out;
+    ]
+}
+reaction Touch { streams: [ on >> Inner(); ] }
+on >> Touch();
+)",
+                          99);
+}
+
+TEST(JITBoundsTest, LoopChecksOuterArrays) {
+  expectOuterArrayChecked("temp_jit_bounds_loop_outer.stride", R"(
+loop Touch {
+    ports: [ mainOutputPort OutputPort { entity: Total } ]
+    entities: [
+        signal Total { default: 0 type: Int reset: Reset }
+        switch Done { default: off }
+        trigger Reset {}
+    ]
+    onExecution: Reset
+    terminateWhen: Done
+    streams: [
+        99 >> Arr[Idx];
+        Arr[Idx] >> Total;
+        on >> Done;
+    ]
+}
+Touch() >> Out;
+)",
+                          99);
+}
+
+// An array that comes in through a port is as large as what is connected to
+// it, or as its declaration says
+TEST(JITBoundsTest, ArrayPortsAreChecked) {
+  for (const std::string size : {"InputPort.size", "4"}) {
+    SCOPED_TRACE(size);
+    expectOuterArrayChecked("temp_jit_bounds_loop_port.stride", R"(
+loop Pick {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Picked }
+        propertyInputPort IndexPort { name: "index" entity: Index }
+    ]
+    entities: [
+        signal Input[)" + size + R"(] { type: Int }
+        signal Index { type: Int }
+        signal Picked { default: 0 type: Int reset: Reset }
+        switch Done { default: off }
+        trigger Reset {}
+    ]
+    onExecution: Reset
+    terminateWhen: Done
+    streams: [ Input[Index] >> Picked; on >> Done; ]
+}
+Arr >> Pick(index: Idx) >> Out;
+)",
+                            30);
+    expectOuterArrayChecked("temp_jit_bounds_module_port.stride", R"(
+module Pick {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Picked }
+        propertyInputPort IndexPort { name: "index" entity: Index }
+    ]
+    entities: [
+        signal Input[)" + size + R"(] { type: Int }
+        signal Index { type: Int }
+        signal Picked { default: 0 type: Int }
+    ]
+    streams: [ Input[Index] >> Picked; ]
+}
+Arr >> Pick(index: Idx) >> Out;
+)",
+                            30);
+  }
+}
