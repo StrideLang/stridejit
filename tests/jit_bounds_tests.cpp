@@ -3,11 +3,13 @@
 #include <cstdio>
 #include <fstream>
 #include <string>
+#include <utility>
 
 #include "stride/stridejit/stride_status.h"
 #include "stride/stridejit/stridecompiler.hpp"
 #include "stride/stridejit/strideenvironment.hpp"
 #include "stride/stridejit/strideruntime_string.h"
+#include "stride/utils/logger.h"
 
 using namespace strd;
 
@@ -602,4 +604,172 @@ Arr >> Pick(index: Idx) >> Out;
 )",
                             30);
   }
+}
+
+namespace {
+std::string outerSignalProgram(const std::string &domain,
+                               const std::string &streams) {
+  return R"(
+use Desktop version 1.0
+
+signal J { default: 2 type: Int domain: )" + domain + R"( }
+signal In { default: 1 type: Int domain: )" + domain + R"( }
+signal Result { default: -1 type: Int domain: )" + domain + R"( }
+
+module Id {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Output }
+    ]
+    entities: [ signal Input { type: Int } signal Output { type: Int } ]
+    streams: [ Input >> Output; ]
+}
+
+module Pick {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Out }
+    ]
+    entities: [
+        signal Input { type: Int }
+        signal Out { default: 0 type: Int }
+        signal T[4] { default: [10, 20, 30, 40] type: Int }
+    ]
+    streams: [
+        )" + streams + R"(
+    ]
+}
+
+In >> Pick() >> Result;
+)";
+}
+} // namespace
+
+// A module can't use a signal declared outside it. As an index it used to
+// compile, and read element 0.
+TEST(JITBoundsTest, ModuleCantUseOuterSignal) {
+  const std::pair<std::string, std::string> cases[] = {
+      {"RootDomain", "J >> Out;"},                   // directly
+      {"RootDomain", "J + Input >> Out;"},           // in an expression
+      {"RootDomain", "T[J] >> Out;"},                // the index of a read
+      {"RootDomain", "T[J] + Input >> Out;"},        // ... in an expression
+      {"RootDomain", "Input >> T[J]; T[0] >> Out;"}, // the index of a write
+      // ... in a list passed to a call
+      {"RootDomain", "[T[J], Input] >> Max() >> Out;"},
+      // What a call writes to
+      {"RootDomain", "Input >> Id() >> J; Input >> Out;"},
+      {"RootDomain", "Input >> Id() >> T[J]; T[0] >> Out;"},
+      {"PlatformLoopDomain", "J >> Out;"},
+      {"PlatformLoopDomain", "T[J] >> Out;"},
+  };
+  for (const auto &[domain, use] : cases) {
+    SCOPED_TRACE(domain + ": " + use);
+    const std::string path =
+        writeTempStride("temp_jit_bounds_outer_signal.stride",
+                        outerSignalProgram(domain, use));
+    Logger::clearBuffer(); // main.cpp keeps what is logged
+    StrideEnvironment strenv;
+    EXPECT_FALSE(strenv.generateIr(path));
+    std::remove(path.c_str());
+    const std::string errors = Logger::getBufferedOutput();
+    // The signal, the line of the use, the module and the fix
+    EXPECT_NE(errors.find("Unknown variable name: J, in module Pick"),
+              std::string::npos)
+        << errors;
+    EXPECT_NE(errors.find("temp_jit_bounds_outer_signal.stride:28:"),
+              std::string::npos)
+        << errors;
+    EXPECT_NE(errors.find("through a port"), std::string::npos) << errors;
+  }
+}
+
+// What a module may use as an index: its ports, its own signals, constants
+// (its own and the program's) and, in a loop it calls, the loop's index
+TEST(JITBoundsTest, ModuleIndicesInScopeStillWork) {
+  const std::string path = writeTempStride("temp_jit_bounds_in_scope.stride",
+                                           R"(
+use Desktop version 1.0
+
+constant Outer { value: 3 type: Int }
+signal In { default: 1 type: Int domain: RootDomain }
+signal ByPort { default: -1 type: Int domain: RootDomain }
+signal ByOwn { default: -1 type: Int domain: RootDomain }
+signal ByConstant { default: -1 type: Int domain: RootDomain }
+signal ByOuterConstant { default: -1 type: Int domain: RootDomain }
+signal ByLoop { default: -1 type: Int domain: RootDomain }
+
+loop Sum {
+    ports: [
+        mainInputPort InputPort { entity: Values }
+        mainOutputPort OutputPort { entity: Total }
+    ]
+    entities: [
+        signal Values[4] { type: Int }
+        signal Total { default: 0 type: Int reset: Reset }
+        signal Index { default: 0 type: Int reset: Reset }
+        switch Done { default: off }
+        trigger Reset {}
+    ]
+    onExecution: Reset
+    terminateWhen: Done
+    streams: [
+        Total + Values[Index] >> Total;
+        Index + 1 >> Index;
+        [Index, 4] >> Equal() >> Done;
+    ]
+}
+
+module Pick {
+    ports: [
+        mainInputPort InputPort { entity: Input }
+        mainOutputPort OutputPort { entity: Out }
+        propertyOutputPort OwnPort { name: "own" entity: OwnOut }
+        propertyOutputPort ConstantPort { name: "constant" entity: ConstantOut }
+        propertyOutputPort OuterPort { name: "outer" entity: OuterOut }
+        propertyOutputPort LoopPort { name: "looped" entity: LoopOut }
+    ]
+    entities: [
+        signal Input { type: Int }
+        signal Out { default: 0 type: Int }
+        signal OwnOut { default: 0 type: Int }
+        signal ConstantOut { default: 0 type: Int }
+        signal OuterOut { default: 0 type: Int }
+        signal LoopOut { default: 0 type: Int }
+        signal Own { default: 2 type: Int }
+        constant Inner { value: 0 type: Int }
+        signal T[4] { default: [10, 20, 30, 40] type: Int }
+    ]
+    streams: [
+        T[Input] >> Out;
+        T[Own] >> OwnOut;
+        T[Inner] >> ConstantOut;
+        T[Outer] >> OuterOut;
+        T >> Sum() >> LoopOut;
+    ]
+}
+
+In >> Pick(own: ByOwn constant: ByConstant outer: ByOuterConstant
+           looped: ByLoop) >> ByPort;
+)");
+
+  StrideEnvironment strenv;
+  ASSERT_TRUE(strenv.generateIr(path));
+  std::remove(path.c_str());
+  ASSERT_TRUE(strenv.compileInMemory());
+  auto statePtr = strenv.allocateSharedState("RootDomain");
+  ASSERT_NE(statePtr.get(), nullptr);
+  void *args[] = {statePtr.get()};
+  strenv.invoke("RootDomain_init", args);
+  EXPECT_EQ(strenv.invoke("RootDomain_process", args), 0);
+
+  auto value = [&](const std::string &name) {
+    return strenv
+        .getStateVar<int32_t>(statePtr.get(), name, std::nullopt, "RootDomain")
+        .value_or(-1);
+  };
+  EXPECT_EQ(value("ByPort"), 20);
+  EXPECT_EQ(value("ByOwn"), 30);
+  EXPECT_EQ(value("ByConstant"), 10);
+  EXPECT_EQ(value("ByOuterConstant"), 40);
+  EXPECT_EQ(value("ByLoop"), 100);
 }

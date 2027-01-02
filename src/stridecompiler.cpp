@@ -380,6 +380,37 @@ StrideCompiler::CreateEntryBlockAlloca(llvm::Function *TheFunction,
   return Alloca;
 }
 
+bool StrideCompiler::canReadIndex(const std::string &name) const {
+  return NamedValues.find(name) != NamedValues.end() ||
+         (TheModule && TheModule->getGlobalVariable(name, true));
+}
+
+std::string StrideCompiler::findUnknownIndex(
+    const std::vector<std::variant<size_t, std::string>> &indices) const {
+  for (const auto &index : indices) {
+    const auto *name = std::get_if<std::string>(&index);
+    if (name && !canReadIndex(*name)) {
+      return *name;
+    }
+  }
+  return "";
+}
+
+llvm::Value *StrideCompiler::unknownVariable(const std::string &name,
+                                             const std::string &location) {
+  std::string message = location != "?" ? location : currentStatement;
+  if (!message.empty()) {
+    message += ": ";
+  }
+  message += "Unknown variable name: " + name;
+  if (!currentModule.empty()) {
+    message += ", in module " + currentModule +
+               ". A module can't use a signal declared outside it: pass it in "
+               "through a port";
+  }
+  return LogErrorV(message.c_str());
+}
+
 StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
     const std::vector<std::variant<size_t, std::string>> &indices,
     const llvm::Value *basePtr, uint64_t arraySize,
@@ -426,7 +457,11 @@ StrideCompiler::CheckedIndex StrideCompiler::resolveCheckedIndex(
       // A constant, e.g. one filled while compiling, is a module global
       indexVal = Builder->CreateLoad(global->getValueType(), global, *strIdx);
     } else {
-      assert(0 == 1);
+      // Usually reported already, with its location, by the variable it
+      // indexes. Without an index the access would use element 0.
+      if (compileErrors == 0) {
+        unknownVariable(*strIdx);
+      }
       return result;
     }
 

@@ -323,6 +323,11 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
   state.NamedValues.clear();
   state.argumentArraySizes.clear();
   state.PortEntityMap.clear();
+  // For the errors found in the body
+  state.currentModule = callType == CallableType::Module && funcInstance
+                            ? ASTQuery::getNodeName(funcInstance)
+                            : std::string();
+  state.currentStatement.clear();
   // Transfer ownership of the prototype to the FunctionProtos map, but keep a
   // reference to it for use below.
   auto &P = *Proto;
@@ -1546,6 +1551,9 @@ llvm::Function *FunctionAST::codegen(StrideCompiler &state) {
       state.debugEmitter->emitLocation(*state.Builder, statement->getLine(),
                                        statement->getColumn(), subprogram);
     }
+    if (statement->getLine() > 0) {
+      state.currentStatement = statement->locationText();
+    }
     auto [RetVal, retType] = statement->codegen(state);
 
     // The end-of-iteration check already covers a loop's last statement.
@@ -2076,6 +2084,12 @@ void processArgGroup(
         std::string varName = varExpr->getName();
         if (state.NamedValues.find(varName) == state.NamedValues.end() &&
             !state.globalExists(varName)) {
+          // Not an intermediate but a signal of the program that the module
+          // can't use: the output would be dropped
+          if (!state.currentModule.empty() && state.m_tree &&
+              ASTQuery::findDeclarationByName(varName, {}, state.m_tree)) {
+            state.unknownVariable(varName, varExpr->locationText());
+          }
           llvm::Function *TheFunction =
               state.Builder->GetInsertBlock()->getParent();
           // Undeclared outputs are implicit intermediates between chained

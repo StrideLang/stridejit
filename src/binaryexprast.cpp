@@ -270,8 +270,7 @@ BinaryExprAST::codegen(StrideCompiler &state) {
         assert(VariableType.has_value());
       }
       if (!Variable) {
-        return {state.LogErrorV(
-                    ("Unknown variable name: " + LHSE->getName()).c_str()),
+        return {state.unknownVariable(LHSE->getName(), LHSE->locationText()),
                 std::nullopt};
       }
       // Variable = state.Builder->CreateLoad(
@@ -279,6 +278,13 @@ BinaryExprAST::codegen(StrideCompiler &state) {
       //     //"global_val"          // Optional: debugging name for the
       //     register
       // );
+    }
+    // The destination isn't generated as an expression, so its index is
+    // checked here
+    const std::string unknownIndex = state.findUnknownIndex(LHSE->getIndices());
+    if (!unknownIndex.empty()) {
+      return {state.unknownVariable(unknownIndex, LHSE->locationText()),
+              std::nullopt};
     }
     if (isVariableList) {
       if (!VariableType ||

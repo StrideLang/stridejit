@@ -90,8 +90,10 @@ VariableExprAST::codegen(StrideCompiler &state) {
     T = global.second;
   }
   if (!V)
-    return {state.LogErrorV(("Unknown variable name: " + Name).c_str()),
-            std::nullopt};
+    return {state.unknownVariable(Name, locationText()), std::nullopt};
+  const std::string unknownIndex = state.findUnknownIndex(Indeces);
+  if (!unknownIndex.empty())
+    return {state.unknownVariable(unknownIndex, locationText()), std::nullopt};
   //  return
   //  state.Builder->CreateLoad(llvm::Type::getDoubleTy(*state.TheContext),
   //                                   V, Name.c_str());

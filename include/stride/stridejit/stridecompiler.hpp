@@ -353,6 +353,10 @@ public:
   // "file:line: Name()". An error inside a library module names them, so the
   // user sees which of their lines brought the module in.
   std::vector<std::string> moduleCallSites;
+  // The module whose body is being generated (empty in any other callable),
+  // and where the statement being generated is, as "file:line:column"
+  std::string currentModule;
+  std::string currentStatement;
   static constexpr unsigned kStatusLogSize = 8;
   static std::string statusLogName(const std::string &domain) {
     return domain + "_statusLog";
@@ -445,6 +449,20 @@ public:
     ++compileErrors;
     return nullptr;
   }
+
+  /// Whether code being generated can read `name` as an array index
+  bool canReadIndex(const std::string &name) const;
+
+  /// The first name in `indices` that can't be read here, or "" when all can
+  std::string findUnknownIndex(
+      const std::vector<std::variant<size_t, std::string>> &indices) const;
+
+  /// Reports a name that means nothing where it is used, which fails the
+  /// compilation. `location` is that of the use ("?" when it isn't known: the
+  /// statement's is given then). In a module, the message says how to bring in
+  /// a signal declared outside it. Returns nullptr.
+  llvm::Value *unknownVariable(const std::string &name,
+                               const std::string &location = "?");
 
   template <typename T>
   static void dumpLLVM(const T *val, const std::string &prefix = "") {
